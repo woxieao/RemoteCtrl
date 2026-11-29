@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Unified lower input deck powering iPhone Duo's bottom screen and docked consoles across all postures.
-/// - Caps the 5-row physical keyboard at its golden ergonomic height (235-256pt, ~46-48pt/row) so thumb
-///   typing stays effortless on tall decks while giving the upper control & quick-shortcut zone generous breathing room.
-/// - Morphs smoothly into a full-size laptop precision trackpad on glide/scroll/button-hold above the anchored L/R bar.
+/// - Single-row integrated top toolbar combining Remote Quick Actions (left) | Divider | Local Mode & Menu Controls (right).
+/// - Caps the 5-row physical keyboard at its golden ergonomic height (<= 256pt, ~46-48pt/row) with comfortable
+///   breathing room on tall decks while expanding cleanly when pure trackpad lock is engaged.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
     public let allowCollapse: Bool
@@ -19,34 +19,23 @@ public struct LowerInputDeckView: View {
         GeometryReader { proxy in
             let totalH = proxy.size.height
             let isSpacious = totalH >= 375
-            let topBarHeight: CGFloat = isSpacious ? 44 : 36
-            let shortcutBarHeight: CGFloat = isSpacious ? 36 : 0
+            let topBarHeight: CGFloat = isSpacious ? 44 : 38
             let mouseBarHeight: CGFloat = isSpacious ? 46 : 38
-            // Leave comfortable clearance above the bottom Home indicator so tapping L/R never rubs the bottom edge
             let bottomClearance: CGFloat = max(isSpacious ? 14 : 10, min(proxy.safeAreaInsets.bottom, 18))
 
-            let chromeHeight = topBarHeight
-                + (isSpacious ? shortcutBarHeight + 8 : 0)
-                + (session.isGraphical ? mouseBarHeight + bottomClearance + 10 : bottomClearance)
+            let chromeHeight = topBarHeight + (session.isGraphical ? mouseBarHeight + bottomClearance + 10 : bottomClearance)
             let freeSurfaceH = max(160, totalH - chromeHeight)
-            // Golden ergonomic height for 5-row keyboard (~46-48pt per row); locked trackpad expands freely
             let goldenKeyboardH = min(256, freeSurfaceH)
 
             VStack(spacing: 0) {
-                topControlBar(spacious: isSpacious)
+                unifiedTopBar(spacious: isSpacious)
                     .padding(.horizontal, isSpacious ? 10 : 8)
                     .frame(height: topBarHeight)
 
                 switch session.deck.mode {
                 case .unifiedDeck:
-                    if isSpacious {
-                        quickShortcutStrip
-                            .frame(height: shortcutBarHeight)
-                            .padding(.bottom, 6)
-                    }
-
                     if isSpacious && !session.deck.isTrackpadLocked {
-                        Spacer(minLength: 4)
+                        Spacer(minLength: 6)
                     }
 
                     VStack(spacing: isSpacious ? 8 : 5) {
@@ -101,126 +90,121 @@ public struct LowerInputDeckView: View {
         }
     }
 
-    // MARK: - Spacious Top Control Bar
+    // MARK: - Single-Row Integrated Top Bar (Remote Quick Actions | Divider | Local Mode & Menu)
 
-    private func topControlBar(spacious: Bool) -> some View {
-        let btnW: CGFloat = spacious ? 38 : 32
-        let btnH: CGFloat = spacious ? 30 : 24
-        let iconSize: CGFloat = spacious ? 14 : 12.5
+    private func unifiedTopBar(spacious: Bool) -> some View {
+        let btnW: CGFloat = spacious ? 36 : 32
+        let btnH: CGFloat = spacious ? 30 : 26
+        let iconSize: CGFloat = spacious ? 13.5 : 12.5
+        let actions = session.keyboard.layout.makeQuickActions()
 
         return HStack(spacing: spacious ? 8 : 6) {
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(session.isConnected ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                Text(session.keyboard.activeOS.displayTitle)
-                    .font(spacious ? .caption.weight(.semibold) : .caption2.weight(.semibold))
-                    .foregroundStyle(.white.opacity(0.72))
-            }
+            Circle()
+                .fill(session.isConnected ? Color.green : Color.orange)
+                .frame(width: 7, height: 7)
 
-            Spacer()
-
-            if session.isGraphical {
-                topMicroButton(
-                    symbol: "hand.draw",
-                    active: session.pointer.dragLockEnabled,
-                    label: "拖拽模式",
-                    width: btnW,
-                    height: btnH,
-                    iconSize: iconSize
-                ) {
-                    session.pointer.toggleDragLock()
+            // Left: Remote host quick-action strip (scrollable on narrow screens)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(actions) { action in
+                        Button {
+                            session.keyboard.triggerQuickAction(action)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: action.symbolName)
+                                    .font(.system(size: spacious ? 11.5 : 11, weight: .medium))
+                                Text(action.title)
+                                    .font(.system(size: spacious ? 11.5 : 11, weight: .medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white.opacity(0.84))
+                            .padding(.horizontal, spacious ? 10 : 8)
+                            .frame(height: btnH)
+                            .background(
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Color.white.opacity(0.07))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
             }
+            .frame(maxWidth: .infinity)
 
-            // Unified controls: Unified Keyboard/Trackpad · Lock Pure Trackpad · System Keyboard
-            HStack(spacing: spacious ? 5 : 3) {
-                topMicroButton(
-                    symbol: "keyboard",
-                    active: session.deck.mode == .unifiedDeck && !session.deck.isTrackpadLocked,
-                    label: "统一键鼠",
-                    width: btnW,
-                    height: btnH,
-                    iconSize: iconSize
-                ) {
-                    session.deck.showUnifiedDeck(lockTrackpad: false)
-                }
+            // Crisp visual separator between remote actions and local deck controls
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1, height: spacious ? 18 : 14)
 
+            // Right: Fixed local controls (Drag Lock · Unified/Trackpad/IME · Collapse · More)
+            HStack(spacing: spacious ? 5 : 4) {
                 if session.isGraphical {
                     topMicroButton(
-                        symbol: "rectangle.and.hand.point.up.left",
-                        active: session.deck.mode == .unifiedDeck && session.deck.isTrackpadLocked,
-                        label: "锁定触控板",
+                        symbol: "hand.draw",
+                        active: session.pointer.dragLockEnabled,
+                        label: "拖拽模式",
                         width: btnW,
                         height: btnH,
                         iconSize: iconSize
                     ) {
-                        session.deck.toggleTrackpadLock()
+                        session.pointer.toggleDragLock()
                     }
                 }
 
-                topMicroButton(
-                    symbol: "globe",
-                    active: session.deck.mode == .systemKeyboard,
-                    label: "系统输入法",
-                    width: btnW,
-                    height: btnH,
-                    iconSize: iconSize
-                ) {
-                    session.deck.toggleSystemKeyboard()
-                }
-            }
+                HStack(spacing: 3) {
+                    topMicroButton(
+                        symbol: "keyboard",
+                        active: session.deck.mode == .unifiedDeck && !session.deck.isTrackpadLocked,
+                        label: "统一键鼠",
+                        width: btnW,
+                        height: btnH,
+                        iconSize: iconSize
+                    ) {
+                        session.deck.showUnifiedDeck(lockTrackpad: false)
+                    }
 
-            if allowCollapse {
-                topMicroButton(
-                    symbol: "chevron.down",
-                    active: false,
-                    label: "收起底栏",
-                    width: btnW,
-                    height: btnH,
-                    iconSize: iconSize
-                ) {
-                    session.deck.showUnifiedDeck(lockTrackpad: false)
-                    session.posture.setConsoleDrawerExpanded(false)
-                }
-            }
-
-            moreMenu(width: btnW, height: btnH, iconSize: iconSize)
-        }
-    }
-
-    // MARK: - Quick OS Shortcut Strip (Shown on Spacious Decks >= 375pt)
-
-    private var quickShortcutStrip: some View {
-        let actions = session.keyboard.layout.makeQuickActions()
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(actions) { action in
-                    Button {
-                        session.keyboard.triggerQuickAction(action)
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: action.symbolName)
-                                .font(.system(size: 12, weight: .medium))
-                            Text(action.title)
-                                .font(.system(size: 12, weight: .medium))
+                    if session.isGraphical {
+                        topMicroButton(
+                            symbol: "rectangle.and.hand.point.up.left",
+                            active: session.deck.mode == .unifiedDeck && session.deck.isTrackpadLocked,
+                            label: "锁定触控板",
+                            width: btnW,
+                            height: btnH,
+                            iconSize: iconSize
+                        ) {
+                            session.deck.toggleTrackpadLock()
                         }
-                        .foregroundStyle(.white.opacity(0.84))
-                        .padding(.horizontal, 12)
-                        .frame(height: 30)
-                        .background(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(Color.white.opacity(0.075))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.6)
-                        )
                     }
-                    .buttonStyle(.plain)
+
+                    topMicroButton(
+                        symbol: "globe",
+                        active: session.deck.mode == .systemKeyboard,
+                        label: "系统输入法",
+                        width: btnW,
+                        height: btnH,
+                        iconSize: iconSize
+                    ) {
+                        session.deck.toggleSystemKeyboard()
+                    }
                 }
+
+                if allowCollapse {
+                    topMicroButton(
+                        symbol: "chevron.down",
+                        active: false,
+                        label: "收起底栏",
+                        width: btnW,
+                        height: btnH,
+                        iconSize: iconSize
+                    ) {
+                        session.deck.showUnifiedDeck(lockTrackpad: false)
+                        session.posture.setConsoleDrawerExpanded(false)
+                    }
+                }
+
+                moreMenu(width: btnW, height: btnH, iconSize: iconSize)
             }
-            .padding(.horizontal, 10)
+            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
@@ -239,7 +223,7 @@ public struct LowerInputDeckView: View {
                 .foregroundStyle(active ? .white : .white.opacity(0.78))
                 .frame(width: width, height: height)
                 .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(active ? Color.accentColor : Color.white.opacity(0.08))
                 )
         }
@@ -296,7 +280,7 @@ public struct LowerInputDeckView: View {
                 .font(.system(size: iconSize, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.78))
                 .frame(width: width, height: height)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
     }
 }

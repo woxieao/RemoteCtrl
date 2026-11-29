@@ -231,35 +231,132 @@ public struct RemoteSessionView: View {
     }
 
     private var connectionStatusOverlay: some View {
-        VStack(spacing: 12) {
-            ProgressView()
-                .tint(.white)
-            Text("[\(session.profile.protocolKind.shortTag)] \(session.statusMessage)")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+        let isInitialConnecting = !session.isReconnecting && session.reconnectAttempt == 0 && session.statusMessage.contains("正在连接")
+        let isFailed = !session.isReconnecting && !isInitialConnecting
+        let badgeColor: Color = isFailed ? .red : (session.isReconnecting ? .orange : .cyan)
+        let statusLines = session.statusMessage
+            .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+            .map(String.init)
+        let primaryLine = statusLines.first ?? session.statusMessage
+        let detailLine = statusLines.count > 1 ? statusLines[1] : nil
 
-            HStack(spacing: 10) {
-                Button("立即重连") {
-                    session.reconnectNow()
+        return ZStack {
+            Color.black.opacity(0.45)
+                .ignoresSafeArea()
+
+            VStack(spacing: 16) {
+                // Semantic status badge
+                ZStack {
+                    Circle()
+                        .fill(badgeColor.opacity(0.14))
+                        .frame(width: 48, height: 48)
+                    Circle()
+                        .strokeBorder(badgeColor.opacity(0.32), lineWidth: 1)
+                        .frame(width: 48, height: 48)
+
+                    if isFailed {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(badgeColor)
+                    } else {
+                        ProgressView()
+                            .tint(badgeColor)
+                            .scaleEffect(1.05)
+                    }
                 }
-                .buttonStyle(.borderedProminent)
 
-                Button("查看日志") {
-                    session.showDebugHUD = true
+                // Host header + protocol capsule
+                VStack(spacing: 6) {
+                    HStack(spacing: 6) {
+                        Text(session.profile.name)
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(session.profile.protocolKind.shortTag)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.white.opacity(0.12), in: Capsule())
+                    }
+
+                    Text(primaryLine)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.86))
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+
+                    if let detailLine {
+                        Text(detailLine)
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.54))
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                    }
                 }
-                .buttonStyle(.bordered)
-                .tint(.white)
 
-                Button("退出", role: .destructive, action: closeSession)
-                    .buttonStyle(.bordered)
+                // Restrained primary action + quiet secondary links
+                VStack(spacing: 10) {
+                    if !isInitialConnecting {
+                        Button {
+                            session.reconnectNow()
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 13, weight: .semibold))
+                                Text("立即重连")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
+                            .background(Color.white.opacity(0.94), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    HStack(spacing: 20) {
+                        Button {
+                            session.showDebugHUD.toggle()
+                        } label: {
+                            Text(session.showDebugHUD ? "隐藏日志" : "查看日志")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.68))
+                        }
+                        .buttonStyle(.plain)
+
+                        Circle()
+                            .fill(Color.white.opacity(0.24))
+                            .frame(width: 3, height: 3)
+
+                        Button(role: .destructive, action: closeSession) {
+                            Text("退出会话")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(Color.red.opacity(0.88))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.top, 2)
+                }
             }
-            .controlSize(.small)
+            .padding(.horizontal, 22)
+            .padding(.vertical, 22)
+            .frame(maxWidth: 310)
+            .background(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(.ultraThinMaterial)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(Color(red: 0.07, green: 0.08, blue: 0.10).opacity(0.55))
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.13), lineWidth: 0.8)
+            )
+            .shadow(color: .black.opacity(0.45), radius: 24, y: 10)
+            .padding(.horizontal, 24)
         }
-        .padding(18)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .padding(.horizontal, 24)
     }
 
     // MARK: - Minimal Top Floating Pill
