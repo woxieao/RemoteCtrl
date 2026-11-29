@@ -105,7 +105,11 @@ jobs:
           build_num, date_iso, size, msg = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4]
           with open("sidestore-source.json", "r", encoding="utf-8") as f:
               data = json.load(f)
-          v = data["apps"][0]["versions"][0]
+          app = data["apps"][0]
+          app["versionDate"] = date_iso
+          app["versionDescription"] = msg
+          app["size"] = size
+          v = app["versions"][0]
           v["buildVersion"] = build_num
           v["date"] = date_iso
           v["size"] = size
