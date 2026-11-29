@@ -19,18 +19,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T16:06:13Z",
-      "versionDescription": "feat(display,deck,ux): desired-vs-actual DisplayViewportReconciler, game-grade edge deferral, dynamic Shift/Fn keycaps, golden deck ratio",
+      "versionDate": "2026-11-29T16:18:27Z",
+      "versionDescription": "feat(deck,ui): 3-tier translucent ambient keyboard-trackpad with instant release, cyan bottom-right Fn legends, single-row top bar, and refined reconnect card",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4052240,
+      "size": 4086716,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "11",
-          "date": "2026-11-29T16:06:13Z",
-          "localizedDescription": "feat(display,deck,ux): desired-vs-actual DisplayViewportReconciler, game-grade edge deferral, dynamic Shift/Fn keycaps, golden deck ratio",
+          "buildVersion": "12",
+          "date": "2026-11-29T16:18:27Z",
+          "localizedDescription": "feat(deck,ui): 3-tier translucent ambient keyboard-trackpad with instant release, cyan bottom-right Fn legends, single-row top bar, and refined reconnect card",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4052240,
+          "size": 4086716,
           "minOSVersion": "17.0"
         }
       ],
