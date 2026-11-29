@@ -84,6 +84,11 @@ build_freerdp_slice() {
     -DCMAKE_TOOLCHAIN_FILE="${SRC_DIR}/FreeRDP-${FREERDP_VERSION}/cmake/ios.toolchain.cmake" \
     -DPLATFORM="${platform_flag}" \
     -DDEPLOYMENT_TARGET="${MIN_IOS_VERSION}" \
+    -DENABLE_BITCODE=OFF \
+    -DENABLE_ARC=ON \
+    -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+    -DCMAKE_C_FLAGS="-fno-lto" \
+    -DCMAKE_CXX_FLAGS="-fno-lto" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="${prefix}" \
     -DBUILD_SHARED_LIBS=OFF \
