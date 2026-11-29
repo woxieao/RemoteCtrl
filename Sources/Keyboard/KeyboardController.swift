@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// Manages active OS keyboard layout, sticky modifier state machine, and clean dispatch
-/// to whichever RemoteSessionEngine (RDP / VNC / ARD / SSH) is currently attached.
+/// Manages active OS keyboard mapping, sticky modifier latches (for combining with native iOS/Sogou input),
+/// and dispatch to the active `RemoteSessionEngine`.
 @MainActor
 @Observable
 public final class KeyboardController {
@@ -10,9 +10,6 @@ public final class KeyboardController {
     public private(set) var layout: BaseKeyboardLayout
     public var activeLayer: KeyboardLayer = .primary
     public private(set) var modifierStates: [RemoteKeyDescriptor: ModifierLatchState] = [:]
-    public private(set) var capsLockActive: Bool = false
-
-    public var onToggleIME: (@MainActor () -> Void)?
 
     private var engine: ActiveSessionEngine?
 
@@ -39,10 +36,6 @@ public final class KeyboardController {
         modifierStates[descriptor] ?? .off
     }
 
-    public var isShiftActive: Bool {
-        latchState(for: RemoteKeyboardPresets.leftShift).isActive
-    }
-
     public func pressKeyCap(_ keyCap: KeyCap) {
         HapticFeedback.keyTap()
 
@@ -50,59 +43,32 @@ public final class KeyboardController {
         case .fnToggle:
             activeLayer = (activeLayer == .primary) ? .fn : .primary
             HapticFeedback.modeSwitch()
-            return
-
-        case .imeToggle:
-            onToggleIME?()
-            return
-
-        case .capsLock:
-            capsLockActive.toggle()
-            if let desc = keyCap.descriptor {
-                sendSingleKey(desc, activeModifiers: [])
-            }
-            return
 
         case .modifier:
             guard let desc = keyCap.descriptor else { return }
             handleModifierTap(desc)
-            return
 
-        case .space:
-            let nonShiftMods = activeNonShiftModifiers()
-            if !nonShiftMods.isEmpty {
-                sendCharacterWithModifiers(" ", modifiers: activeAllModifiers())
-            } else {
-                sendPlainText(" ")
-            }
-            releaseOneShotModifiers()
-            return
-
-        case .character:
-            guard let baseChar = keyCap.character else { return }
-            let nonShiftMods = activeNonShiftModifiers()
-            if !nonShiftMods.isEmpty {
-                sendCharacterWithModifiers(baseChar, modifiers: activeAllModifiers())
-            } else {
-                let effectiveChar = resolveShiftedCharacter(base: baseChar, shifted: keyCap.shiftedCharacter)
-                sendPlainText(String(effectiveChar))
-            }
-            releaseOneShotModifiers()
-            return
+        case .symbol:
+            guard let text = keyCap.text else { return }
+            commitNativeText(text)
 
         case .action, .navigation:
             guard let desc = keyCap.descriptor else { return }
             sendSingleKey(desc, activeModifiers: activeAllModifiers())
             releaseOneShotModifiers()
-            return
         }
     }
 
-    public func commitIMEText(_ text: String) {
+    /// Commits text typed on the native iOS / third-party (Sogou/Apple) keyboard.
+    /// When a sticky modifier like Ctrl / Win / Cmd / Alt is latched, single ASCII chars become true OS shortcuts.
+    public func commitNativeText(_ text: String) {
         guard !text.isEmpty else { return }
         let nonShiftMods = activeNonShiftModifiers()
         if !nonShiftMods.isEmpty, text.count == 1, let ch = text.first {
             sendCharacterWithModifiers(ch, modifiers: activeAllModifiers())
+            releaseOneShotModifiers()
+        } else if activeAllModifiers().contains(RemoteKeyboardPresets.leftShift), text.count == 1 {
+            sendPlainText(text.uppercased())
             releaseOneShotModifiers()
         } else {
             sendPlainText(text)
@@ -145,7 +111,7 @@ public final class KeyboardController {
         case .off:
             modifierStates[descriptor] = .oneShot
         case .oneShot:
-            // Second tap on Win / Cmd sends a standalone system key tap (e.g. open Start Menu / Spotlight)
+            // Second tap on Win / Super fires a solo tap (opens Start Menu / launcher)
             if descriptor == RemoteKeyboardPresets.leftWin || descriptor == RemoteKeyboardPresets.superKey {
                 modifierStates.removeValue(forKey: descriptor)
                 sendSingleKey(descriptor, activeModifiers: [])
@@ -169,14 +135,6 @@ public final class KeyboardController {
         for (key, state) in modifierStates where state == .oneShot {
             modifierStates.removeValue(forKey: key)
         }
-    }
-
-    private func resolveShiftedCharacter(base: Character, shifted: Character?) -> Character {
-        if base.isLetter {
-            let uppercase = isShiftActive != capsLockActive
-            return uppercase ? Character(String(base).uppercased()) : base
-        }
-        return isShiftActive ? (shifted ?? base) : base
     }
 
     // MARK: - Engine Dispatch
@@ -224,7 +182,6 @@ public final class KeyboardController {
             for mod in modifiers.reversed() { graph.sendKey(mod, isDown: false) }
 
         case let .terminal(term):
-            // Translate Ctrl + [a-z] into standard ASCII control byte (0x01...0x1A)
             if modifiers.contains(RemoteKeyboardPresets.leftCtrl),
                let scalar = char.lowercased().unicodeScalars.first,
                scalar.value >= 0x61 && scalar.value <= 0x7A {

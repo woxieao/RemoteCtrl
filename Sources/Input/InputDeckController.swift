@@ -6,20 +6,22 @@ public enum InputDeckMode: String, Sendable {
     case keyboard
 }
 
-/// Dedicated state machine controlling transitions between full-screen trackpad and keyboard+companion deck.
+/// Single source of truth controlling full-screen trackpad mode vs native iOS keyboard + top mini-trackpad mode.
 @MainActor
 @Observable
 public final class InputDeckController {
     public private(set) var mode: InputDeckMode
-    public var imeActive: Bool = false
     public var autoSwitchOnTextInput: Bool = true
 
     public init(initialMode: InputDeckMode = .trackpad) {
         self.mode = initialMode
     }
 
+    public var isNativeKeyboardActive: Bool {
+        mode == .keyboard
+    }
+
     public func showTrackpad() {
-        imeActive = false
         guard mode != .trackpad else { return }
         mode = .trackpad
         HapticFeedback.modeSwitch()
@@ -39,22 +41,20 @@ public final class InputDeckController {
         }
     }
 
-    public func toggleIME() {
-        if mode != .keyboard {
-            mode = .keyboard
+    /// Syncs state when the user dismisses the native iOS keyboard via the system dismiss button.
+    public func handleNativeKeyboardDismissed() {
+        if mode == .keyboard {
+            mode = .trackpad
         }
-        imeActive.toggle()
-        HapticFeedback.modeSwitch()
     }
 
-    /// Automatically opens keyboard when user clicks a text input box (detected via remote I-Beam cursor).
-    /// Deliberately does NOT auto-close keyboard on clicks inside companion trackpad so cursor edits aren't interrupted.
+    /// Automatically summons the user's native iOS/Sogou keyboard when clicking an I-Beam text input box.
     public func handleShortLeftClick(pointerKind: DetectedPointerKind) {
         guard autoSwitchOnTextInput else { return }
         if pointerKind == .textIBeam && mode == .trackpad {
             mode = .keyboard
             HapticFeedback.modeSwitch()
-            DiagnosticLog.shared.log(.info, category: "Deck", "检测到文本输入光标点击 -> 自动切入键盘模式")
+            DiagnosticLog.shared.log(.info, category: "Deck", "检测到 I-Beam 输入框点击 -> 自动唤起原生键盘")
         }
     }
 }

@@ -138,8 +138,9 @@ public final class DevicePostureCoordinator {
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let overlap = max(0, self.lastContainerSize.height - frame.origin.y)
-                self.keyboardHeight = overlap > 20 ? frame.height : 0
+                let screenH = max(self.lastContainerSize.height, UIScreen.main.bounds.height)
+                let overlap = max(0, screenH - frame.origin.y)
+                self.keyboardHeight = overlap > 20 ? overlap : 0
                 self.recomputeLayout()
             }
         }

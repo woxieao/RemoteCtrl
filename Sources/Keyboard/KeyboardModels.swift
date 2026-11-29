@@ -15,104 +15,60 @@ public enum ModifierLatchState: Sendable {
 }
 
 public enum KeyCapRole: Sendable {
-    case character
     case modifier
-    case capsLock
     case action
     case navigation
-    case space
+    case symbol
     case fnToggle
-    case imeToggle
 }
 
 public struct KeyCap: Identifiable, Sendable {
     public let id: String
     public let label: String
     public let symbolName: String?
-    public let shiftedLabel: String?
-    public let widthWeight: CGFloat
     public let role: KeyCapRole
     public let descriptor: RemoteKeyDescriptor?
-    public let character: Character?
-    public let shiftedCharacter: Character?
+    public let text: String?
 
     public init(
         id: String? = nil,
         label: String,
         symbolName: String? = nil,
-        shiftedLabel: String? = nil,
-        widthWeight: CGFloat = 1.0,
         role: KeyCapRole,
         descriptor: RemoteKeyDescriptor? = nil,
-        character: Character? = nil,
-        shiftedCharacter: Character? = nil
+        text: String? = nil
     ) {
         self.id = id ?? "\(role)-\(label)-\(symbolName ?? "")"
         self.label = label
         self.symbolName = symbolName
-        self.shiftedLabel = shiftedLabel
-        self.widthWeight = widthWeight
         self.role = role
         self.descriptor = descriptor
-        self.character = character
-        self.shiftedCharacter = shiftedCharacter
-    }
-
-    public static func char(
-        _ ch: Character,
-        shifted: Character? = nil,
-        weight: CGFloat = 1.0
-    ) -> KeyCap {
-        let lower = String(ch)
-        let upper = shifted.map(String.init) ?? (ch.isLetter ? lower.uppercased() : nil)
-        return KeyCap(
-            id: "char-\(lower)",
-            label: ch.isLetter ? lower.uppercased() : lower,
-            shiftedLabel: ch.isLetter ? nil : upper,
-            widthWeight: weight,
-            role: .character,
-            character: ch,
-            shiftedCharacter: shifted ?? (ch.isLetter ? Character(lower.uppercased()) : nil)
-        )
-    }
-
-    public static func special(
-        id: String? = nil,
-        label: String,
-        symbolName: String? = nil,
-        descriptor: RemoteKeyDescriptor,
-        role: KeyCapRole = .action,
-        weight: CGFloat = 1.2
-    ) -> KeyCap {
-        KeyCap(
-            id: id ?? "spec-\(label)-\(descriptor.id)",
-            label: label,
-            symbolName: symbolName,
-            widthWeight: weight,
-            role: role,
-            descriptor: descriptor
-        )
+        self.text = text
     }
 
     public static func modifier(
-        id: String? = nil,
+        label: String,
+        symbolName: String? = nil,
+        descriptor: RemoteKeyDescriptor
+    ) -> KeyCap {
+        KeyCap(label: label, symbolName: symbolName, role: .modifier, descriptor: descriptor)
+    }
+
+    public static func special(
         label: String,
         symbolName: String? = nil,
         descriptor: RemoteKeyDescriptor,
-        weight: CGFloat = 1.25
+        role: KeyCapRole = .action
     ) -> KeyCap {
-        KeyCap(
-            id: id ?? "mod-\(label)-\(descriptor.id)",
-            label: label,
-            symbolName: symbolName,
-            widthWeight: weight,
-            role: .modifier,
-            descriptor: descriptor
-        )
+        KeyCap(label: label, symbolName: symbolName, role: role, descriptor: descriptor)
+    }
+
+    public static func symbol(_ text: String) -> KeyCap {
+        KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text)
     }
 }
 
-/// High-frequency shortcut action rendered in the sleek Touch Bar strip above the keyboard.
+/// High-frequency OS shortcut rendered alongside modifier keys above the native iOS keyboard.
 public struct KeyboardQuickAction: Identifiable, Sendable {
     public let id: String
     public let title: String

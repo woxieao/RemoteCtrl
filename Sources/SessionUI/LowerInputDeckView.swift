@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Less-is-More lower input deck powering iPhone Duo's second screen and docked consoles.
-/// - Default (Trackpad mode): Full-screen matte laptop trackpad + tactile physical L/R buttons.
-/// - Input (Keyboard mode): Authentic target-OS laptop keyboard + right-side companion trackpad on wide screens.
+/// - Default (Trackpad mode): Full-deck matte laptop trackpad + tactile physical L/R buttons.
+/// - Input (Native Keyboard mode): User's native iOS/Sogou keyboard occupies the bottom while the
+///   remaining space directly above it becomes a live Mini Trackpad + L/R click bar + OS Modifier Ribbon.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
     public let allowCollapse: Bool
@@ -15,34 +16,47 @@ public struct LowerInputDeckView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 6) {
-            minimalTopBar
+        GeometryReader { proxy in
+            let kbHeight = session.deck.isNativeKeyboardActive ? session.posture.keyboardHeight : 0
 
-            GeometryReader { proxy in
-                let isWide = proxy.size.width >= 580
+            VStack(spacing: 0) {
+                minimalTopBar
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+                    .padding(.bottom, 6)
 
-                if !session.isGraphical || session.deck.mode == .keyboard {
-                    if session.isGraphical && isWide {
-                        HStack(spacing: 8) {
-                            VirtualLaptopKeyboardView(keyboard: session.keyboard, deck: session.deck)
-                                .frame(width: proxy.size.width * 0.75)
-
-                            companionTrackpadColumn
-                                .frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        VirtualLaptopKeyboardView(keyboard: session.keyboard, deck: session.deck)
-                    }
-                } else {
+                if !session.deck.isNativeKeyboardActive {
+                    // Default state: 100% full-deck precision trackpad + physical L/R mouse buttons
                     HardwareTrackpadSurface(pointer: session.pointer, compact: false)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 8)
+                } else {
+                    // Typing state: live mini trackpad above the native keyboard + OS modifier ribbon hugging the keyboard
+                    let remainingAboveKeyboard = max(0, proxy.size.height - 40 - 40 - kbHeight)
+
+                    if session.isGraphical && remainingAboveKeyboard >= 64 {
+                        HardwareTrackpadSurface(pointer: session.pointer, compact: true)
+                            .padding(.horizontal, 10)
+                            .padding(.bottom, 6)
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+
+                    OSKeyboardAccessoryRibbon(keyboard: session.keyboard) {
+                        session.deck.showTrackpad()
+                    }
+
+                    // Reserve exact space occupied by the native iOS / Sogou keyboard overlay
+                    Color(red: 0.055, green: 0.06, blue: 0.075)
+                        .frame(height: max(0, kbHeight))
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(red: 0.055, green: 0.06, blue: 0.075))
+            .animation(.easeOut(duration: 0.18), value: session.deck.mode)
+            .animation(.easeOut(duration: 0.18), value: kbHeight)
         }
-        .padding(.horizontal, 10)
-        .padding(.top, 6)
-        .padding(.bottom, 8)
-        .background(Color(red: 0.055, green: 0.06, blue: 0.075))
-        .animation(.easeOut(duration: 0.18), value: session.deck.mode)
     }
 
     // MARK: - Minimal Top Micro-Bar (Only 3 Focused Actions)
@@ -70,9 +84,9 @@ public struct LowerInputDeckView: View {
                 }
 
                 topMicroButton(
-                    symbol: session.deck.mode == .trackpad ? "keyboard" : "rectangle.and.hand.point.up.left",
-                    active: session.deck.mode == .keyboard,
-                    label: session.deck.mode == .trackpad ? "切换键盘" : "全屏触控板"
+                    symbol: session.deck.isNativeKeyboardActive ? "rectangle.and.hand.point.up.left" : "keyboard",
+                    active: session.deck.isNativeKeyboardActive,
+                    label: session.deck.isNativeKeyboardActive ? "全屏触控板" : "唤起原生键盘"
                 ) {
                     session.deck.toggleMode()
                 }
@@ -81,28 +95,6 @@ public struct LowerInputDeckView: View {
             moreMenu
         }
         .frame(height: 28)
-    }
-
-    private var companionTrackpadColumn: some View {
-        VStack(spacing: 6) {
-            Button {
-                session.deck.showTrackpad()
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .semibold))
-                    Text("全屏触控")
-                        .font(.system(size: 10, weight: .medium))
-                }
-                .foregroundStyle(.white.opacity(0.7))
-                .frame(maxWidth: .infinity)
-                .frame(height: 24)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-            }
-            .buttonStyle(.plain)
-
-            HardwareTrackpadSurface(pointer: session.pointer, compact: true)
-        }
     }
 
     private func topMicroButton(symbol: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {
@@ -132,7 +124,7 @@ public struct LowerInputDeckView: View {
                     }
                 }
 
-                Toggle("点击输入框自动切键盘", isOn: Binding(
+                Toggle("点击输入框自动唤起键盘", isOn: Binding(
                     get: { session.deck.autoSwitchOnTextInput },
                     set: { session.deck.autoSwitchOnTextInput = $0 }
                 ))
@@ -144,7 +136,7 @@ public struct LowerInputDeckView: View {
                 }
             }
 
-            Menu("键盘系统布局 (\(session.keyboard.activeOS.displayTitle))") {
+            Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {
                 ForEach(RemoteKeyboardOS.allCases) { os in
                     Button {
                         session.keyboard.setOS(os)
@@ -160,6 +152,7 @@ public struct LowerInputDeckView: View {
 
             if allowCollapse {
                 Button {
+                    session.deck.showTrackpad()
                     session.posture.consoleDrawerExpanded = false
                     session.posture.setManualLaptopOverride(false)
                 } label: {

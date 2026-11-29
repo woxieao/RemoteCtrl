@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Pure declarative layout container for an active remote session.
-/// - Edge-to-edge full-screen rendering with `.ignoresSafeArea(.all)`.
+/// - Edge-to-edge full-screen rendering with `.ignoresSafeArea(.all)` + `.ignoresSafeArea(.keyboard)`
+///   so summoning the native iOS/Sogou keyboard never shifts or squishes the upper desktop screen.
 /// - Game-grade `.defersSystemGestures(on: .all)` so accidental edge swipes require 2 swipes to leave the app.
-/// - Strict non-overlapping split on Duo folded posture so the upper desktop is 100% unobstructed.
 public struct RemoteSessionView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -19,60 +19,71 @@ public struct RemoteSessionView: View {
     }
 
     public var body: some View {
-        GeometryReader { outerProxy in
-            let regions = extractReservedRegions(from: outerProxy)
-            let layout = session.posture.layoutProfile
+        ZStack {
+            // Invisible single bridge summoning the user's native iOS / third-party (Sogou/Apple) keyboard
+            NativeKeyboardHost(
+                isActive: session.deck.isNativeKeyboardActive,
+                keyboard: session.keyboard,
+                onDismissedBySystem: {
+                    session.deck.handleNativeKeyboardDismissed()
+                }
+            )
+            .frame(width: 1, height: 1)
+            .opacity(0.01)
+            .allowsHitTesting(false)
 
-            Group {
-                if layout.isConsoleDocked {
-                    nonOverlappingSplitView(
-                        containerSize: outerProxy.size,
-                        divisions: regions.divisions,
-                        layout: layout
-                    )
-                } else {
-                    ZStack(alignment: .top) {
-                        sessionViewportPane
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        minimalFloatingPill(safeInsets: outerProxy.safeAreaInsets)
+            GeometryReader { outerProxy in
+                let regions = extractReservedRegions(from: outerProxy)
+                let layout = session.posture.layoutProfile
+
+                Group {
+                    if layout.isConsoleDocked {
+                        nonOverlappingSplitView(
+                            containerSize: outerProxy.size,
+                            divisions: regions.divisions,
+                            layout: layout
+                        )
+                    } else {
+                        fullScreenLayout(safeInsets: outerProxy.safeAreaInsets)
                     }
                 }
-            }
-            .onAppear {
-                session.posture.updateGeometry(
-                    containerSize: outerProxy.size,
-                    safeAreaInsets: outerProxy.safeAreaInsets,
-                    horizontalSizeClass: horizontalSizeClass,
-                    verticalSizeClass: verticalSizeClass,
-                    divisions: regions.divisions,
-                    occlusions: regions.occlusions
-                )
-                if !session.isGraphical && !session.posture.layoutProfile.isConsoleDocked {
-                    session.posture.consoleDrawerExpanded = true
+                .onAppear {
+                    session.posture.updateGeometry(
+                        containerSize: outerProxy.size,
+                        safeAreaInsets: outerProxy.safeAreaInsets,
+                        horizontalSizeClass: horizontalSizeClass,
+                        verticalSizeClass: verticalSizeClass,
+                        divisions: regions.divisions,
+                        occlusions: regions.occlusions
+                    )
+                    if !session.isGraphical {
+                        session.deck.showKeyboard()
+                    }
                 }
-            }
-            .onChange(of: outerProxy.size) { _, newSize in
-                session.posture.updateGeometry(
-                    containerSize: newSize,
-                    safeAreaInsets: outerProxy.safeAreaInsets,
-                    horizontalSizeClass: horizontalSizeClass,
-                    verticalSizeClass: verticalSizeClass,
-                    divisions: regions.divisions,
-                    occlusions: regions.occlusions
-                )
-            }
-            .onChange(of: regions.divisions) { _, newDivisions in
-                session.posture.updateGeometry(
-                    containerSize: outerProxy.size,
-                    safeAreaInsets: outerProxy.safeAreaInsets,
-                    horizontalSizeClass: horizontalSizeClass,
-                    verticalSizeClass: verticalSizeClass,
-                    divisions: newDivisions,
-                    occlusions: regions.occlusions
-                )
+                .onChange(of: outerProxy.size) { _, newSize in
+                    session.posture.updateGeometry(
+                        containerSize: newSize,
+                        safeAreaInsets: outerProxy.safeAreaInsets,
+                        horizontalSizeClass: horizontalSizeClass,
+                        verticalSizeClass: verticalSizeClass,
+                        divisions: regions.divisions,
+                        occlusions: regions.occlusions
+                    )
+                }
+                .onChange(of: regions.divisions) { _, newDivisions in
+                    session.posture.updateGeometry(
+                        containerSize: outerProxy.size,
+                        safeAreaInsets: outerProxy.safeAreaInsets,
+                        horizontalSizeClass: horizontalSizeClass,
+                        verticalSizeClass: verticalSizeClass,
+                        divisions: newDivisions,
+                        occlusions: regions.occlusions
+                    )
+                }
             }
         }
         .ignoresSafeArea(.all)
+        .ignoresSafeArea(.keyboard)
         .statusBarHidden(true)
         .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
@@ -108,6 +119,33 @@ public struct RemoteSessionView: View {
         }
         .onDisappear {
             session.disconnect()
+        }
+    }
+
+    // MARK: - Single-Screen Full-Bleed Layout (iPhone / Flat M4 iPad / Unfolded Duo)
+
+    private func fullScreenLayout(safeInsets: EdgeInsets) -> some View {
+        let kbHeight = session.deck.isNativeKeyboardActive ? session.posture.keyboardHeight : 0
+
+        return ZStack {
+            VStack(spacing: 0) {
+                sessionViewportPane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if session.deck.isNativeKeyboardActive {
+                    OSKeyboardAccessoryRibbon(keyboard: session.keyboard) {
+                        session.deck.showTrackpad()
+                    }
+                    Color.black
+                        .frame(height: max(0, kbHeight))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: kbHeight)
+
+            VStack {
+                minimalFloatingPill(safeInsets: safeInsets)
+                Spacer()
+            }
         }
     }
 
@@ -253,19 +291,34 @@ public struct RemoteSessionView: View {
                 }
             }
 
-            pillButton(symbol: "keyboard", active: false, label: "键盘与触控板") {
-                session.posture.toggleConsoleDrawer()
+            pillButton(
+                symbol: "keyboard",
+                active: session.deck.isNativeKeyboardActive,
+                label: "原生键盘"
+            ) {
+                session.deck.toggleMode()
             }
 
             Menu {
                 if session.isGraphical {
+                    Button {
+                        session.posture.toggleConsoleDrawer()
+                    } label: {
+                        Label("分屏触控板模式", systemImage: "rectangle.split.1x2")
+                    }
+
+                    Toggle("点击输入框自动唤起键盘", isOn: Binding(
+                        get: { session.deck.autoSwitchOnTextInput },
+                        set: { session.deck.autoSwitchOnTextInput = $0 }
+                    ))
+
                     Button {
                         session.resetViewportOverview()
                     } label: {
                         Label("还原 100% 画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                     }
                 }
-                Menu("键盘布局 (\(session.keyboard.activeOS.displayTitle))") {
+                Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {
                     ForEach(RemoteKeyboardOS.allCases) { os in
                         Button(os.displayTitle) { session.keyboard.setOS(os) }
                     }

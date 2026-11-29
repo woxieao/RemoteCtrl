@@ -72,10 +72,6 @@ public final class RemoteSessionController {
         }
         keyboard.attach(engine: activeEngine)
 
-        keyboard.onToggleIME = { [weak self] in
-            self?.deck.toggleIME()
-        }
-
         pointer.onPositionUpdated = { [weak self] point in
             self?.focusEngine.recordPointerMove(point)
         }
