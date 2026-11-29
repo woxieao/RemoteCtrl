@@ -52,7 +52,7 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
 
         switch profile.transportPreference {
         case .autoUDP: opts.transportMode = .autoUDP
-        case .tcpOnly: opts.transportMode = .TCPOnly
+        case .tcpOnly: opts.transportMode = .tcpOnly
         }
 
         bridge.connect(with: opts)
@@ -149,7 +149,7 @@ extension FreeRDPGraphicalEngine: FreeRDPClientBridgeDelegate {
         continuation.yield(.pointerShape(packet))
     }
 
-    public func bridgeDidMovePointer(toX x: Int32, y: Int32) {
+    public func bridgeDidMovePointerTo(x: Int32, y: Int32) {
         continuation.yield(.pointerMoved(x: Int(x), y: Int(y)))
     }
 

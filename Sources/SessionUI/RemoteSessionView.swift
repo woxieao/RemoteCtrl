@@ -323,7 +323,7 @@ public struct RemoteSessionView: View {
             },
             onFocusCursor: { focusEngine.focusOnCurrentCursor() },
             onToggleZoom: { focusEngine.toggleOverviewZoom() },
-            onCollapseConsole: allowCollapse ? {
+            onCollapseConsole: allowCollapse ? { @MainActor in
                 posture.consoleDrawerExpanded = false
                 posture.setManualLaptopOverride(false)
             } : nil,

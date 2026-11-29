@@ -81,7 +81,7 @@ public final class DevicePostureCoordinator {
         case .closed: .closed
         case .partiallyOpen: .partiallyOpen
         case .fullyOpen: .fullyOpen
-        @unknown default: .fullyOpen
+        default: .fullyOpen
         }
 
         if mapped != hingeStatus {
