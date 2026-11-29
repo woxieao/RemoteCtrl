@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T15:22:01Z",
-      "versionDescription": "feat: compact 5-row 65% / full 6-row keyboard toggle, H1 sticky+hold modifier ergonomics, and ultra-wide landscape full-fill resolution",
+      "versionDate": "2026-11-29T15:45:11Z",
+      "versionDescription": "feat(deck,display): unified morphing keyboard-trackpad deck and persistent MTKView fold resize fixes",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4035307,
+      "size": 4060346,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "9",
-          "date": "2026-11-29T15:22:01Z",
-          "localizedDescription": "feat: compact 5-row 65% / full 6-row keyboard toggle, H1 sticky+hold modifier ergonomics, and ultra-wide landscape full-fill resolution",
+          "buildVersion": "10",
+          "date": "2026-11-29T15:45:11Z",
+          "localizedDescription": "feat(deck,display): unified morphing keyboard-trackpad deck and persistent MTKView fold resize fixes",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4035307,
+          "size": 4060346,
           "minOSVersion": "17.0"
         }
       ],
