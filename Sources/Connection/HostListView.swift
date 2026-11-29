@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 public struct HostListView: View {
     @Bindable public var store: HostStore
@@ -6,6 +7,7 @@ public struct HostListView: View {
 
     @State private var editingHost: HostProfile?
     @State private var showNewHostSheet = false
+    @State private var showSessionLogSheet = false
     @State private var filterKind: RemoteProtocolKind? = nil
 
     private var filteredHosts: [HostProfile] {
@@ -58,6 +60,14 @@ public struct HostListView: View {
             }
             .navigationTitle("RemoteCtrl")
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showSessionLogSheet = true
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityLabel("查看日志")
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showNewHostSheet = true
@@ -65,6 +75,9 @@ public struct HostListView: View {
                         Image(systemName: "plus")
                     }
                 }
+            }
+            .sheet(isPresented: $showSessionLogSheet) {
+                SessionLogViewerSheet()
             }
             .sheet(isPresented: $showNewHostSheet) {
                 HostEditorSheet(profile: HostProfile(), initialPassword: "", initialSSHKey: "") { saved, pwd, key in
@@ -311,6 +324,45 @@ private struct HostEditorSheet: View {
                     }
                     .disabled(!profile.isValid)
                 }
+            }
+        }
+    }
+}
+
+private struct SessionLogViewerSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var logStore = DiagnosticLog.shared
+    @State private var copied = false
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                let text = logStore.persistedLogText.isEmpty ? logStore.exportText : logStore.persistedLogText
+                Text(text.isEmpty ? "暂无会话日志" : text)
+                    .font(.system(size: 11, design: .monospaced))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .textSelection(.enabled)
+            }
+            .navigationTitle("持久化诊断日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button(copied ? "已复制" : "复制") {
+                        let text = logStore.persistedLogText.isEmpty ? logStore.exportText : logStore.persistedLogText
+                        UIPasteboard.general.string = text
+                        copied = true
+                    }
+                    Button("清空", role: .destructive) {
+                        logStore.clear()
+                    }
+                }
+            }
+            .task {
+                await logStore.refreshPersistedLog()
             }
         }
     }

@@ -1,11 +1,14 @@
 import SwiftUI
 
 /// Pure declarative layout container for an active remote session.
-/// Uses strict non-overlapping top/bottom split on Duo folded posture so the upper desktop is 100% unobstructed.
+/// - Edge-to-edge full-screen rendering with `.ignoresSafeArea(.all)`.
+/// - Game-grade `.defersSystemGestures(on: .all)` so accidental edge swipes require 2 swipes to leave the app.
+/// - Strict non-overlapping split on Duo folded posture so the upper desktop is 100% unobstructed.
 public struct RemoteSessionView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.verticalSizeClass) private var verticalSizeClass
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var session: RemoteSessionController
     public let onClose: () -> Void
@@ -28,7 +31,7 @@ public struct RemoteSessionView: View {
                         layout: layout
                     )
                 } else {
-                    ZStack(alignment: .bottom) {
+                    ZStack(alignment: .top) {
                         sessionViewportPane
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         minimalFloatingPill(safeInsets: outerProxy.safeAreaInsets)
@@ -57,7 +60,6 @@ public struct RemoteSessionView: View {
                     divisions: regions.divisions,
                     occlusions: regions.occlusions
                 )
-                session.scheduleDisplayResizeIfNeeded(for: newSize, displayScale: displayScale)
             }
             .onChange(of: regions.divisions) { _, newDivisions in
                 session.posture.updateGeometry(
@@ -70,12 +72,18 @@ public struct RemoteSessionView: View {
                 )
             }
         }
-        .ignoresSafeArea(.container, edges: .bottom)
+        .ignoresSafeArea(.all)
         .statusBarHidden(true)
+        .persistentSystemOverlays(.hidden)
+        .defersSystemGestures(on: .all)
         .modifier(OptionalHingeObserverModifier(posture: session.posture))
         .onChange(of: session.posture.layoutProfile) { _, newProfile in
-            // Always keep full 100% overview when posture changes; never auto-zoom unexpectedly.
             session.focusEngine.setLaptopFoldedFocus(newProfile.isConsoleDocked)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                session.handleScenePhaseActive()
+            }
         }
         .overlay(alignment: .top) {
             if session.showDebugHUD {
@@ -88,7 +96,7 @@ public struct RemoteSessionView: View {
                     transportSummary: session.transportSummary,
                     showVisualOverlay: $session.showVisualOverlay
                 )
-                .padding(.top, 12)
+                .padding(.top, 52)
                 .padding(.horizontal, 12)
             }
         }
@@ -149,55 +157,84 @@ public struct RemoteSessionView: View {
         .background(Color.black)
     }
 
-    // MARK: - Viewport Pane
+    // MARK: - Viewport Pane (Measures Exact Canvas Size for Adaptive Full-Fill Resolution)
 
     private var sessionViewportPane: some View {
-        ZStack {
-            switch session.activeEngine {
-            case .graphical:
-                MetalViewportView(
-                    camera: session.camera,
-                    pointer: session.pointer,
-                    frameBridge: session.frameCoordinator
-                )
-                if session.showVisualOverlay {
-                    DebugVisualOverlayCanvas(
+        GeometryReader { viewportGeo in
+            ZStack {
+                switch session.activeEngine {
+                case .graphical:
+                    MetalViewportView(
                         camera: session.camera,
-                        focusEngine: session.focusEngine,
-                        posture: session.posture
+                        pointer: session.pointer,
+                        frameBridge: session.frameCoordinator
+                    )
+                    if session.showVisualOverlay {
+                        DebugVisualOverlayCanvas(
+                            camera: session.camera,
+                            focusEngine: session.focusEngine,
+                            posture: session.posture
+                        )
+                    }
+
+                case .terminal:
+                    TerminalViewportView(
+                        buffer: session.terminalBuffer,
+                        fontSize: $session.terminalFontSize
                     )
                 }
 
-            case .terminal:
-                TerminalViewportView(
-                    buffer: session.terminalBuffer,
-                    fontSize: $session.terminalFontSize
-                )
-            }
-
-            if !session.isConnected {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .tint(.white)
-                    Text("[\(session.profile.protocolKind.shortTag)] \(session.statusMessage)")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.white)
-                        .multilineTextAlignment(.center)
-                    Button("返回主机列表", action: closeSession)
-                        .buttonStyle(.borderedProminent)
+                if !session.isConnected {
+                    connectionStatusOverlay
                 }
-                .padding(20)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
-                .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.black)
+            .onAppear {
+                session.updateViewportSize(viewportGeo.size, displayScale: displayScale)
+            }
+            .onChange(of: viewportGeo.size) { _, newSize in
+                session.updateViewportSize(newSize, displayScale: displayScale)
             }
         }
-        .background(Color.black)
     }
 
-    // MARK: - Minimal Full-Screen Floating Pill (Single Screen / Flat Tablet)
+    private var connectionStatusOverlay: some View {
+        VStack(spacing: 12) {
+            ProgressView()
+                .tint(.white)
+            Text("[\(session.profile.protocolKind.shortTag)] \(session.statusMessage)")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.white)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 10) {
+                Button("立即重连") {
+                    session.reconnectNow()
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("查看日志") {
+                    session.showDebugHUD = true
+                }
+                .buttonStyle(.bordered)
+                .tint(.white)
+
+                Button("退出", role: .destructive, action: closeSession)
+                    .buttonStyle(.bordered)
+            }
+            .controlSize(.small)
+        }
+        .padding(18)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal, 24)
+    }
+
+    // MARK: - Minimal Top Floating Pill (Keeps Windows Taskbar 100% Unobstructed)
 
     private func minimalFloatingPill(safeInsets: EdgeInsets) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             if session.isGraphical {
                 pillButton(
                     symbol: session.pointer.mode.systemImage,
@@ -236,7 +273,7 @@ public struct RemoteSessionView: View {
                 Button {
                     session.showDebugHUD.toggle()
                 } label: {
-                    Label(session.showDebugHUD ? "隐藏诊断" : "显示诊断", systemImage: "ladybug")
+                    Label(session.showDebugHUD ? "隐藏诊断日志" : "查看诊断日志", systemImage: "ladybug")
                 }
                 Divider()
                 Button(role: .destructive, action: closeSession) {
@@ -244,24 +281,24 @@ public struct RemoteSessionView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 34, height: 32)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .frame(width: 30, height: 28)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
-        .padding(.bottom, max(14, safeInsets.bottom + 6))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
+        .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
+        .padding(.top, max(8, safeInsets.top + 2))
     }
 
     private func pillButton(symbol: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(active ? .white : .primary)
-                .frame(width: 34, height: 32)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(active ? .white : .white.opacity(0.9))
+                .frame(width: 30, height: 28)
                 .background(active ? Color.accentColor : Color.clear, in: Circle())
         }
         .buttonStyle(.plain)

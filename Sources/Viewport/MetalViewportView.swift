@@ -220,9 +220,10 @@ public final class MetalFrameCoordinator {
     private var desktopTexture: MTLTexture?
     private var previousDesktopTexture: MTLTexture?
     private var cursorTexture: MTLTexture?
-    private var cursorSize: CGSize = .zero
-    private var cursorHotspot: CGPoint = .zero
-    private var hasCursor: Bool = false
+    private var defaultCursorTexture: MTLTexture?
+    private var cursorSize: CGSize = CGSize(width: 24, height: 24)
+    private var cursorHotspot: CGPoint = CGPoint(x: 2, y: 2)
+    private var hasCursor: Bool = true
 
     public private(set) var renderedFPS: Double = 0
     private var frameCounter: Int = 0
@@ -244,6 +245,9 @@ public final class MetalFrameCoordinator {
                 self.diffPipeline = try? dev.makeComputePipelineState(function: diffFn)
             }
             self.diffBuffer = dev.makeBuffer(length: MemoryLayout<MetalDiffBounds>.stride, options: .storageModeShared)
+            self.defaultCursorTexture = Self.makeFallbackArrowTexture(device: dev)
+            self.cursorTexture = self.defaultCursorTexture
+            self.hasCursor = (self.defaultCursorTexture != nil)
         }
     }
 
@@ -281,6 +285,15 @@ public final class MetalFrameCoordinator {
     public func uploadPointer(_ packet: GraphicalPointerPacket) {
         if packet.isNull {
             hasCursor = false
+            return
+        }
+        if packet.isDefault || packet.rgbaData == nil {
+            if let fallback = defaultCursorTexture {
+                cursorTexture = fallback
+                cursorSize = CGSize(width: 24, height: 24)
+                cursorHotspot = CGPoint(x: 2, y: 2)
+                hasCursor = true
+            }
             return
         }
         guard let device, let data = packet.rgbaData, packet.width > 0, packet.height > 0 else {
@@ -428,5 +441,58 @@ public final class MetalFrameCoordinator {
             width: Int(result.maxX - result.minX + strideVal),
             height: Int(result.maxY - result.minY + strideVal)
         )
+    }
+
+    /// Generates a crisp 24x24 white arrow cursor with black outline so cursor is always visible on default/initial frames.
+    private static func makeFallbackArrowTexture(device: MTLDevice) -> MTLTexture? {
+        let size = 24
+        var rgba = [UInt8](repeating: 0, count: size * size * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &rgba,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+
+        // Flip to top-left origin so arrow tip points to (2, 2)
+        ctx.translateBy(x: 0, y: CGFloat(size))
+        ctx.scaleBy(x: 1, y: -1)
+
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 2, y: 2))
+        path.addLine(to: CGPoint(x: 2, y: 20))
+        path.addLine(to: CGPoint(x: 7, y: 15.5))
+        path.addLine(to: CGPoint(x: 10.5, y: 22))
+        path.addLine(to: CGPoint(x: 13.5, y: 20.5))
+        path.addLine(to: CGPoint(x: 10, y: 14))
+        path.addLine(to: CGPoint(x: 16.5, y: 14))
+        path.closeSubpath()
+
+        ctx.addPath(path)
+        ctx.setFillColor(UIColor.white.cgColor)
+        ctx.setStrokeColor(UIColor.black.cgColor)
+        ctx.setLineWidth(1.6)
+        ctx.setLineJoin(.round)
+        ctx.drawPath(using: .fillStroke)
+
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba8Unorm,
+            width: size,
+            height: size,
+            mipmapped: false
+        )
+        desc.usage = [.shaderRead]
+        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
+        rgba.withUnsafeBytes { raw in
+            guard let ptr = raw.baseAddress else { return }
+            tex.replace(region: MTLRegionMake2D(0, 0, size, size), mipmapLevel: 0, withBytes: ptr, bytesPerRow: size * 4)
+        }
+        return tex
     }
 }

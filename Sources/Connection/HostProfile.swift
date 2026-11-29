@@ -167,7 +167,7 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         domain: String = "",
         sshAuthMethod: SSHAuthMethod = .password,
         codecPreference: VideoCodecPreference = .avc444,
-        transportPreference: TransportPreference = .autoUDP,
+        transportPreference: TransportPreference = .tcpOnly,
         enableClipboard: Bool = true,
         enableAudio: Bool = false,
         enableMultiTouch: Bool = false,

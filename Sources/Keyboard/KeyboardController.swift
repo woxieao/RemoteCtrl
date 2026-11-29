@@ -119,6 +119,20 @@ public final class KeyboardController {
         releaseOneShotModifiers()
     }
 
+    public func triggerQuickAction(_ action: KeyboardQuickAction) {
+        HapticFeedback.keyTap()
+        guard let engine else { return }
+        if case let .terminal(term) = engine, let byte = action.terminalByte {
+            term.sendRawData(Data([byte]))
+            return
+        }
+        if let key = action.key {
+            sendSingleKey(key, activeModifiers: action.modifiers)
+        } else if let ch = action.asciiChar {
+            sendCharacterWithModifiers(ch, modifiers: action.modifiers)
+        }
+    }
+
     public func releaseAllModifiers() {
         modifierStates.removeAll()
     }

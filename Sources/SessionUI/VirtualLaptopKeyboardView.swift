@@ -1,8 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Hardware-inspired multi-row virtual laptop keyboard rendering any `BaseKeyboardLayout` subclass.
-/// Adapts smoothly to available height and integrates a slim native Chinese IME strip on demand.
+/// Hardware-proportioned virtual laptop keyboard rendering any `BaseKeyboardLayout` subclass.
+/// Clamps keycap height to realistic laptop chiclet proportions and uses reclaimed space above
+/// the keys for a sleek OS-specific Touch Bar quick-action strip.
 public struct VirtualLaptopKeyboardView: View {
     public let keyboard: KeyboardController
     public let deck: InputDeckController
@@ -13,7 +14,7 @@ public struct VirtualLaptopKeyboardView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 6) {
             if deck.imeActive {
                 NativeIMEBar(
                     isActive: Binding(
@@ -25,22 +26,62 @@ public struct VirtualLaptopKeyboardView: View {
                     onEnter: { keyboard.sendEnter() }
                 )
                 .transition(.move(edge: .top).combined(with: .opacity))
+            } else {
+                quickActionStrip
             }
 
             let rows = keyboard.layout.rows(for: keyboard.activeLayer)
             GeometryReader { proxy in
                 let rowSpacing: CGFloat = 5
                 let totalSpacing = rowSpacing * CGFloat(max(0, rows.count - 1))
-                let rowHeight = max(30, (proxy.size.height - totalSpacing) / CGFloat(max(1, rows.count)))
+                let maxFitHeight = (proxy.size.height - totalSpacing) / CGFloat(max(1, rows.count))
+                // Enforce realistic physical laptop keycap proportions (square-to-landscape chiclet, never stretched tall)
+                let unitKeyWidth = proxy.size.width / 14.0
+                let ergonomicHeight = min(44, max(32, unitKeyWidth * 0.86))
+                let rowHeight = max(28, min(maxFitHeight, ergonomicHeight))
 
-                VStack(spacing: rowSpacing) {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        keyRowView(row, totalWidth: proxy.size.width, height: rowHeight)
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    VStack(spacing: rowSpacing) {
+                        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                            keyRowView(row, totalWidth: proxy.size.width, height: rowHeight)
+                        }
                     }
                 }
             }
         }
         .animation(.easeOut(duration: 0.16), value: deck.imeActive)
+    }
+
+    // MARK: - Touch Bar Style OS Quick Action Strip
+
+    private var quickActionStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(keyboard.layout.makeQuickActions()) { action in
+                    Button {
+                        keyboard.triggerQuickAction(action)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: action.symbolName)
+                                .font(.system(size: 11, weight: .semibold))
+                            Text(action.title)
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(.white.opacity(0.84))
+                        .padding(.horizontal, 10)
+                        .frame(height: 30)
+                        .background(Color.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.8)
+                        )
+                    }
+                    .buttonStyle(KeyCapPressStyle())
+                }
+            }
+        }
+        .frame(height: 30)
     }
 
     private func keyRowView(_ row: [KeyCap], totalWidth: CGFloat, height: CGFloat) -> some View {
@@ -93,7 +134,7 @@ private struct KeyCapButton: View {
 
     private var backgroundFill: Color {
         if isHighlighted {
-            return latchState == .locked ? Color.accentColor : Color.accentColor.opacity(0.72)
+            return latchState == .locked ? Color.accentColor : Color.accentColor.opacity(0.75)
         }
         switch cap.role {
         case .character, .space:
@@ -110,6 +151,14 @@ private struct KeyCapButton: View {
         return cap.label
     }
 
+    private var activeSymbolName: String? {
+        guard let sym = cap.symbolName else { return nil }
+        if isHighlighted && (sym == "shift" || sym == "capslock") {
+            return "\(sym).fill"
+        }
+        return sym
+    }
+
     var body: some View {
         Button(action: onPress) {
             ZStack(alignment: .topTrailing) {
@@ -120,22 +169,30 @@ private struct KeyCapButton: View {
                             .strokeBorder(Color.white.opacity(isHighlighted ? 0.25 : 0.08), lineWidth: 0.8)
                     )
 
-                VStack(spacing: 0) {
-                    if let shifted = cap.shiftedLabel, !shiftVisualActive, height >= 36 {
-                        Text(shifted)
-                            .font(.system(size: 8.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(.white.opacity(0.38))
-                            .lineLimit(1)
+                Group {
+                    if let sym = activeSymbolName {
+                        Image(systemName: sym)
+                            .font(.system(size: symbolSize, weight: .medium))
+                            .foregroundStyle(isHighlighted ? .white : .white.opacity(0.9))
+                    } else {
+                        VStack(spacing: 0) {
+                            if let shifted = cap.shiftedLabel, !shiftVisualActive, height >= 36 {
+                                Text(shifted)
+                                    .font(.system(size: 8.5, weight: .medium, design: .rounded))
+                                    .foregroundStyle(.white.opacity(0.38))
+                                    .lineLimit(1)
+                            }
+                            Text(primaryDisplayText)
+                                .font(.system(
+                                    size: fontSize,
+                                    weight: cap.role == .character ? .medium : .semibold,
+                                    design: .rounded
+                                ))
+                                .foregroundStyle(isHighlighted ? .white : .white.opacity(0.92))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                        }
                     }
-                    Text(primaryDisplayText)
-                        .font(.system(
-                            size: fontSize,
-                            weight: cap.role == .character ? .medium : .semibold,
-                            design: .rounded
-                        ))
-                        .foregroundStyle(isHighlighted ? .white : .white.opacity(0.92))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.65)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.horizontal, 2)
@@ -151,12 +208,19 @@ private struct KeyCapButton: View {
         .buttonStyle(KeyCapPressStyle())
     }
 
+    private var symbolSize: CGFloat {
+        switch cap.role {
+        case .navigation: 12.5
+        case .imeToggle: 14
+        default: height >= 40 ? 14 : 12.5
+        }
+    }
+
     private var fontSize: CGFloat {
         switch cap.role {
-        case .character: height >= 42 ? 15 : 13
+        case .character: height >= 40 ? 15 : 13
         case .space: 11
-        case .navigation: 14
-        default: height >= 42 ? 11.5 : 10.5
+        default: height >= 40 ? 11.5 : 10.5
         }
     }
 }
@@ -186,7 +250,7 @@ private struct NativeIMEBar: View {
                 onBackspace: onBackspace,
                 onEnter: onEnter
             )
-            .frame(height: 32)
+            .frame(height: 30)
             .padding(.horizontal, 10)
             .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
 
@@ -196,7 +260,7 @@ private struct NativeIMEBar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(.white.opacity(0.8))
-                    .frame(width: 34, height: 32)
+                    .frame(width: 34, height: 30)
                     .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)

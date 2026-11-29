@@ -1,6 +1,7 @@
 #import "FreeRDPClientBridge.h"
 #import <algorithm>
 #import <atomic>
+#import <deque>
 #import <mutex>
 
 #if defined(HAS_FREERDP_XCFRAMEWORK) && HAS_FREERDP_XCFRAMEWORK
@@ -46,11 +47,40 @@ struct DuoPointer {
     uint32_t yPos;
 };
 
+enum class DuoInputKind : uint8_t {
+    Mouse,
+    ExtendedMouse,
+    Scancode,
+    Unicode,
+    Resize,
+    TouchBegin,
+    TouchUpdate,
+    TouchEnd
+};
+
+struct DuoInputCommand {
+    DuoInputKind kind;
+    uint16_t flags = 0;
+    uint16_t x = 0;
+    uint16_t y = 0;
+    uint16_t code = 0;
+    bool isDown = false;
+    bool isExtended = false;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t scaleFactor = 150;
+    int32_t touchID = 0;
+    int32_t touchX = 0;
+    int32_t touchY = 0;
+};
+
 @interface FreeRDPClientBridge () {
     freerdp *_instance;
+    HANDLE _inputEvent;
     std::atomic<bool> _running;
     std::atomic<bool> _connected;
     std::mutex _inputMutex;
+    std::deque<DuoInputCommand> _inputQueue;
 }
 @property (nonatomic, strong, nullable) NSThread *workerThread;
 @property (nonatomic, strong, nullable) DuoRDPConnectionOptions *currentOptions;
@@ -109,16 +139,19 @@ static BOOL duo_pointer_set(rdpContext *context, rdpPointer *pointer) {
     DuoPointer *ptr = reinterpret_cast<DuoPointer *>(pointer);
     if (!bridge) return TRUE;
 
-    NSData *data = nil;
-    if (ptr->rgbaBuffer && ptr->width > 0 && ptr->height > 0) {
-        data = [NSData dataWithBytes:ptr->rgbaBuffer length:static_cast<NSUInteger>(ptr->width * ptr->height * 4)];
+    @autoreleasepool {
+        NSData *data = nil;
+        if (ptr->rgbaBuffer && ptr->width > 0 && ptr->height > 0) {
+            data = [[NSData alloc] initWithBytes:ptr->rgbaBuffer
+                                          length:static_cast<NSUInteger>(ptr->width * ptr->height * 4)];
+        }
+        [bridge.delegate bridgeDidUpdatePointerRGBA:data
+                                              width:static_cast<int32_t>(ptr->width)
+                                             height:static_cast<int32_t>(ptr->height)
+                                            hotspot:CGPointMake(ptr->xPos, ptr->yPos)
+                                             isNull:NO
+                                          isDefault:NO];
     }
-    [bridge.delegate bridgeDidUpdatePointerRGBA:data
-                                          width:static_cast<int32_t>(ptr->width)
-                                         height:static_cast<int32_t>(ptr->height)
-                                        hotspot:CGPointMake(ptr->xPos, ptr->yPos)
-                                         isNull:NO
-                                      isDefault:NO];
     return TRUE;
 }
 
@@ -182,15 +215,18 @@ static BOOL duo_end_paint(rdpContext *context) {
         return TRUE;
     }
 
-    CGRect dirty = CGRectMake(hwnd->invalid->x, hwnd->invalid->y, hwnd->invalid->w, hwnd->invalid->h);
-    const size_t totalBytes = static_cast<size_t>(gdi->stride) * static_cast<size_t>(gdi->height);
-    NSData *frameData = [NSData dataWithBytes:gdi->primary_buffer length:totalBytes];
+    // Explicit autoreleasepool + alloc/init prevents 9MB/frame autoreleased NSData OOM jetsam kills.
+    @autoreleasepool {
+        CGRect dirty = CGRectMake(hwnd->invalid->x, hwnd->invalid->y, hwnd->invalid->w, hwnd->invalid->h);
+        const size_t totalBytes = static_cast<size_t>(gdi->stride) * static_cast<size_t>(gdi->height);
+        NSData *frameData = [[NSData alloc] initWithBytes:gdi->primary_buffer length:totalBytes];
 
-    [bridge.delegate bridgeDidReceiveFrameBGRA:frameData
-                                         width:gdi->width
-                                        height:gdi->height
-                                        stride:gdi->stride
-                                     dirtyRect:dirty];
+        [bridge.delegate bridgeDidReceiveFrameBGRA:frameData
+                                             width:gdi->width
+                                            height:gdi->height
+                                            stride:gdi->stride
+                                         dirtyRect:dirty];
+    }
     return TRUE;
 }
 
@@ -202,7 +238,9 @@ static BOOL duo_desktop_resize(rdpContext *context) {
 
     DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(context);
     if (ctx->bridge) {
-        [ctx->bridge emitLog:@"INFO" message:[NSString stringWithFormat:@"Desktop resized to %ux%u", w, h]];
+        @autoreleasepool {
+            [ctx->bridge emitLog:@"INFO" message:[NSString stringWithFormat:@"桌面分辨率已自适应 -> %ux%u", w, h]];
+        }
     }
     return TRUE;
 }
@@ -213,11 +251,13 @@ static NSString *gLastWLogError = nil;
 static BOOL duo_wlog_message(const wLogMessage *msg) {
     if (!msg || !msg->TextString) return TRUE;
     if (msg->Level >= WLOG_ERROR) {
-        NSString *line = [NSString stringWithFormat:@"[%s] %s",
-                          msg->PrefixString ? msg->PrefixString : "freerdp",
-                          msg->TextString];
-        std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
-        gLastWLogError = line;
+        @autoreleasepool {
+            NSString *line = [[NSString alloc] initWithFormat:@"[%s] %s",
+                              msg->PrefixString ? msg->PrefixString : "freerdp",
+                              msg->TextString];
+            std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+            gLastWLogError = line;
+        }
     }
     return TRUE;
 }
@@ -263,7 +303,7 @@ static void duo_on_channel_connected(void *context, const ChannelConnectedEventA
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: RDPGFX (VideoToolbox H.264/AVC444)"];
     } else if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0) {
         ctx->disp = static_cast<DispClientContext *>(e->pInterface);
-        [ctx->bridge emitLog:@"INFO" message:@"Channel connected: DISP (Display Control)"];
+        [ctx->bridge emitLog:@"INFO" message:@"Channel connected: DISP (动态自适应分辨率已就绪)"];
     } else if (strcmp(e->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
         ctx->rdpei = static_cast<RdpeiClientContext *>(e->pInterface);
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: RDPEI (Native Multi-Touch)"];
@@ -352,17 +392,19 @@ static DWORD duo_verify_certificate_ex(freerdp *instance,
     FreeRDPClientBridge *bridge = ctx->bridge;
     if (!bridge || !bridge.delegate) return 0;
 
-    NSString *nsHost = host ? [NSString stringWithUTF8String:host] : @"";
-    NSString *nsCN = common_name ? [NSString stringWithUTF8String:common_name] : @"";
-    NSString *nsFP = fingerprint ? [NSString stringWithUTF8String:fingerprint] : @"";
-    BOOL mismatch = (flags & VERIFY_CERT_FLAG_MISMATCH) != 0;
+    @autoreleasepool {
+        NSString *nsHost = host ? [NSString stringWithUTF8String:host] : @"";
+        NSString *nsCN = common_name ? [NSString stringWithUTF8String:common_name] : @"";
+        NSString *nsFP = fingerprint ? [NSString stringWithUTF8String:fingerprint] : @"";
+        BOOL mismatch = (flags & VERIFY_CERT_FLAG_MISMATCH) != 0;
 
-    BOOL accepted = [bridge.delegate bridgeShouldTrustCertificateHost:nsHost
-                                                                 port:port
-                                                           commonName:nsCN
-                                                          fingerprint:nsFP
-                                                           isMismatch:mismatch];
-    return accepted ? 1 : 0;
+        BOOL accepted = [bridge.delegate bridgeShouldTrustCertificateHost:nsHost
+                                                                     port:port
+                                                               commonName:nsCN
+                                                              fingerprint:nsFP
+                                                               isMismatch:mismatch];
+        return accepted ? 1 : 0;
+    }
 }
 
 static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
@@ -389,12 +431,17 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     if (self) {
         _running.store(false);
         _connected.store(false);
+        _inputEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
     }
     return self;
 }
 
 - (void)dealloc {
     [self disconnect];
+    if (_inputEvent) {
+        CloseHandle(_inputEvent);
+        _inputEvent = nullptr;
+    }
 }
 
 - (BOOL)isConnected {
@@ -405,8 +452,115 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     [self.delegate bridgeDidLogLevel:level message:message];
 }
 
+- (void)enqueueInputCommand:(const DuoInputCommand &)cmd {
+    if (!_connected.load()) return;
+    {
+        std::lock_guard<std::mutex> lock(_inputMutex);
+        // Coalesce consecutive pure pointer moves (PTR_FLAGS_MOVE == 0x0800) so 120Hz gestures never queue-bloat
+        if (cmd.kind == DuoInputKind::Mouse && cmd.flags == 0x0800 && !_inputQueue.empty()) {
+            DuoInputCommand &back = _inputQueue.back();
+            if (back.kind == DuoInputKind::Mouse && back.flags == 0x0800) {
+                back.x = cmd.x;
+                back.y = cmd.y;
+                if (_inputEvent) SetEvent(_inputEvent);
+                return;
+            }
+        }
+        // Coalesce consecutive resize requests to only send the latest viewport size
+        if (cmd.kind == DuoInputKind::Resize && !_inputQueue.empty() && _inputQueue.back().kind == DuoInputKind::Resize) {
+            _inputQueue.back() = cmd;
+            if (_inputEvent) SetEvent(_inputEvent);
+            return;
+        }
+        _inputQueue.push_back(cmd);
+    }
+    if (_inputEvent) {
+        SetEvent(_inputEvent);
+    }
+}
+
+- (void)drainInputQueueOnWorkerThread:(freerdp *)instance {
+    if (!instance || !instance->context) return;
+
+    std::deque<DuoInputCommand> batch;
+    {
+        std::lock_guard<std::mutex> lock(_inputMutex);
+        if (_inputQueue.empty()) {
+            if (_inputEvent) ResetEvent(_inputEvent);
+            return;
+        }
+        batch.swap(_inputQueue);
+        if (_inputEvent) ResetEvent(_inputEvent);
+    }
+
+    rdpInput *input = instance->context->input;
+    DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(instance->context);
+
+    for (const auto &cmd : batch) {
+        switch (cmd.kind) {
+            case DuoInputKind::Mouse:
+                if (input) freerdp_input_send_mouse_event(input, cmd.flags, cmd.x, cmd.y);
+                break;
+            case DuoInputKind::ExtendedMouse:
+                if (input) freerdp_input_send_extended_mouse_event(input, cmd.flags, cmd.x, cmd.y);
+                break;
+            case DuoInputKind::Scancode:
+                if (input) {
+                    freerdp_input_send_keyboard_event_ex(input, cmd.isDown ? TRUE : FALSE, FALSE,
+                                                         cmd.isExtended ? (cmd.code | KBDEXT) : cmd.code);
+                }
+                break;
+            case DuoInputKind::Unicode:
+                if (input) {
+                    UINT16 uFlags = cmd.isDown ? KBD_FLAGS_DOWN : KBD_FLAGS_RELEASE;
+                    freerdp_input_send_unicode_keyboard_event(input, uFlags, cmd.code);
+                }
+                break;
+            case DuoInputKind::Resize:
+                if (ctx->disp && ctx->disp->SendMonitorLayout) {
+                    uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, cmd.width)) & ~1u;
+                    uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, cmd.height)) & ~1u;
+                    uint32_t scale = std::max<uint32_t>(100, std::min<uint32_t>(200, cmd.scaleFactor));
+                    DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
+                    layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
+                    layout.Left = 0;
+                    layout.Top = 0;
+                    layout.Width = safeW;
+                    layout.Height = safeH;
+                    layout.PhysicalWidth = safeW;
+                    layout.PhysicalHeight = safeH;
+                    layout.Orientation = safeW >= safeH ? ORIENTATION_LANDSCAPE : ORIENTATION_PORTRAIT;
+                    layout.DesktopScaleFactor = scale;
+                    layout.DeviceScaleFactor = 100;
+                    ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
+                }
+                break;
+            case DuoInputKind::TouchBegin:
+                if (ctx->rdpei && ctx->rdpei->TouchBegin) {
+                    ctx->rdpei->TouchBegin(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
+                }
+                break;
+            case DuoInputKind::TouchUpdate:
+                if (ctx->rdpei && ctx->rdpei->TouchUpdate) {
+                    ctx->rdpei->TouchUpdate(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
+                }
+                break;
+            case DuoInputKind::TouchEnd:
+                if (ctx->rdpei && ctx->rdpei->TouchEnd) {
+                    ctx->rdpei->TouchEnd(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
+                }
+                break;
+        }
+    }
+}
+
 - (void)connectWithOptions:(DuoRDPConnectionOptions *)options {
     [self disconnect];
+    {
+        std::lock_guard<std::mutex> lock(_inputMutex);
+        _inputQueue.clear();
+        if (_inputEvent) ResetEvent(_inputEvent);
+    }
     self.currentOptions = options;
     _running.store(true);
 
@@ -418,7 +572,8 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
 - (void)disconnect {
     _running.store(false);
-    if (_instance) {
+    if (_inputEvent) SetEvent(_inputEvent);
+    if (_instance && _instance->context) {
         freerdp_abort_connect_context(_instance->context);
     }
 }
@@ -431,7 +586,13 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         duo_init_freerdp_once();
         duo_clear_last_wlog_error();
 
-        [self emitLog:@"INFO" message:[NSString stringWithFormat:@"Connecting to %@:%u (%@)", opts.hostname, opts.port, opts.transportMode == DuoRDPTransportModeAutoUDP ? @"UDP+TCP" : @"TCP"]];
+        uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, opts.desktopWidth)) & ~1u;
+        uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, opts.desktopHeight)) & ~1u;
+        uint32_t safeScale = opts.desktopScaleFactor >= 100 ? std::min<uint32_t>(200, opts.desktopScaleFactor) : 150;
+
+        [self emitLog:@"INFO" message:[NSString stringWithFormat:@"Connecting to %@:%u (%ux%u @%u%%, %@)",
+                                       opts.hostname, opts.port, safeW, safeH, safeScale,
+                                       opts.transportMode == DuoRDPTransportModeAutoUDP ? @"UDP+TCP" : @"TCP"]];
 
         freerdp *instance = freerdp_new();
         if (!instance) {
@@ -459,7 +620,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         rdpSettings *settings = instance->context->settings;
 
-        // Ensure writable sandbox paths for FreeRDP 3.x config/cert cache
         NSString *cacheDir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject
                               stringByAppendingPathComponent:@"freerdp"];
         if (cacheDir.length > 0) {
@@ -467,10 +627,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             freerdp_settings_set_string(settings, FreeRDP_ConfigPath, cacheDir.UTF8String);
         }
         freerdp_settings_set_string(settings, FreeRDP_HomePath, NSHomeDirectory().UTF8String);
-
-        uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(4096, opts.desktopWidth));
-        safeW &= ~1u; // FreeRDP requires even desktop width
-        uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(4096, opts.desktopHeight));
 
         freerdp_settings_set_string(settings, FreeRDP_ServerHostname, opts.hostname.UTF8String);
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, opts.port);
@@ -486,9 +642,10 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         freerdp_settings_set_string(settings, FreeRDP_ClientHostname, "iPhone-Duo");
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, safeW);
         freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, safeH);
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopScaleFactor, safeScale);
+        freerdp_settings_set_uint32(settings, FreeRDP_DeviceScaleFactor, 100);
         freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 
-        // Modern graphics pipeline + Apple VideoToolbox H.264 / AVC444
         freerdp_settings_set_bool(settings, FreeRDP_SupportDynamicChannels, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_SupportGraphicsPipeline, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE);
@@ -500,7 +657,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, opts.enableClipboard ? TRUE : FALSE);
-        // AudioPlayback disabled until iOS CoreAudio rdpsnd backend is bundled
         freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_MultiTouchInput, opts.enableMultiTouch ? TRUE : FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
@@ -548,32 +704,59 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         }
 
         _connected.store(true);
-        NSString *transportDesc = opts.transportMode == DuoRDPTransportModeAutoUDP ? @"UDP/TCP 自适应" : @"TCP";
-        [self.delegate bridgeDidConnectWithWidth:static_cast<int32_t>(opts.desktopWidth)
-                                          height:static_cast<int32_t>(opts.desktopHeight)
+        NSString *transportDesc = opts.transportMode == DuoRDPTransportModeAutoUDP ? @"UDP/TCP" : @"TCP";
+        [self.delegate bridgeDidConnectWithWidth:static_cast<int32_t>(safeW)
+                                          height:static_cast<int32_t>(safeH)
                                 transportSummary:transportDesc];
 
         NSString *disconnectReason = nil;
         HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
 
         while (_running.load() && !freerdp_shall_disconnect_context(instance->context)) {
-            DWORD count = freerdp_get_event_handles(instance->context, handles, MAXIMUM_WAIT_OBJECTS);
-            if (count == 0) {
-                disconnectReason = @"事件句柄获取失败";
-                break;
-            }
-            DWORD status = WaitForMultipleObjects(count, handles, FALSE, 50);
-            if (status == WAIT_FAILED) {
-                disconnectReason = @"等待网络事件失败";
-                break;
-            }
-            if (!freerdp_check_event_handles(instance->context)) {
-                const UINT32 err = freerdp_get_last_error(instance->context);
-                if (err != FREERDP_ERROR_NONE) {
-                    disconnectReason = [NSString stringWithFormat:@"会话中断 (0x%08X): %s",
-                                        err, freerdp_get_last_error_string(err)];
+            // Drain autorelease pool every single iteration so frame/callback ObjC allocations never accumulate!
+            @autoreleasepool {
+                [self drainInputQueueOnWorkerThread:instance];
+
+                DWORD count = freerdp_get_event_handles(instance->context, handles, MAXIMUM_WAIT_OBJECTS - 1);
+                if (count == 0) {
+                    disconnectReason = @"事件句柄获取失败";
+                    break;
                 }
-                break;
+                if (_inputEvent) {
+                    handles[count++] = _inputEvent;
+                }
+
+                DWORD status = WaitForMultipleObjects(count, handles, FALSE, 50);
+                if (status == WAIT_FAILED) {
+                    disconnectReason = @"等待网络事件失败";
+                    break;
+                }
+
+                [self drainInputQueueOnWorkerThread:instance];
+
+                if (!freerdp_check_event_handles(instance->context)) {
+                    const UINT32 err = freerdp_get_last_error(instance->context);
+                    NSString *detail = duo_take_last_wlog_error();
+                    if (err != FREERDP_ERROR_NONE) {
+                        disconnectReason = detail.length > 0
+                            ? [NSString stringWithFormat:@"会话中断 (0x%08X): %s\n%@", err, freerdp_get_last_error_string(err), detail]
+                            : [NSString stringWithFormat:@"会话中断 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
+                    } else if (detail.length > 0) {
+                        disconnectReason = [NSString stringWithFormat:@"会话中断: %@", detail];
+                    } else {
+                        disconnectReason = @"远程连接被关闭";
+                    }
+                    break;
+                }
+            }
+        }
+
+        if (!disconnectReason && _running.load()) {
+            const UINT32 err = freerdp_get_last_error(instance->context);
+            if (err != FREERDP_ERROR_NONE) {
+                disconnectReason = [NSString stringWithFormat:@"远端断开 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
+            } else {
+                disconnectReason = @"远端会话已结束";
             }
         }
 
@@ -588,80 +771,77 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     }
 }
 
-#pragma mark - Input & Channel Dispatch
+#pragma mark - Thread-Safe Queued Input & Channel Dispatch
 
 - (void)sendMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context || !_instance->context->input) return;
-    freerdp_input_send_mouse_event(_instance->context->input, flags, x, y);
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::Mouse;
+    cmd.flags = flags;
+    cmd.x = x;
+    cmd.y = y;
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendExtendedMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context || !_instance->context->input) return;
-    freerdp_input_send_extended_mouse_event(_instance->context->input, flags, x, y);
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::ExtendedMouse;
+    cmd.flags = flags;
+    cmd.x = x;
+    cmd.y = y;
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendScancode:(uint16_t)scancode isDown:(BOOL)isDown isExtended:(BOOL)isExtended {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context || !_instance->context->input) return;
-    freerdp_input_send_keyboard_event_ex(_instance->context->input, isDown ? TRUE : FALSE, FALSE,
-                                         isExtended ? (scancode | KBDEXT) : scancode);
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::Scancode;
+    cmd.code = scancode;
+    cmd.isDown = (isDown == YES);
+    cmd.isExtended = (isExtended == YES);
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendUnicodeCodeUnit:(uint16_t)codeUnit isDown:(BOOL)isDown {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context || !_instance->context->input) return;
-    UINT16 flags = isDown ? KBD_FLAGS_DOWN : KBD_FLAGS_RELEASE;
-    freerdp_input_send_unicode_keyboard_event(_instance->context->input, flags, codeUnit);
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::Unicode;
+    cmd.code = codeUnit;
+    cmd.isDown = (isDown == YES);
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)requestDesktopResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context) return;
-    DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(_instance->context);
-    if (!ctx->disp || !ctx->disp->SendMonitorLayout) return;
-
-    DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
-    layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
-    layout.Left = 0;
-    layout.Top = 0;
-    layout.Width = width - (width % 2);
-    layout.Height = height;
-    layout.PhysicalWidth = layout.Width;
-    layout.PhysicalHeight = layout.Height;
-    layout.Orientation = ORIENTATION_LANDSCAPE;
-    layout.DesktopScaleFactor = scaleFactor;
-    layout.DeviceScaleFactor = 100;
-
-    ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::Resize;
+    cmd.width = width;
+    cmd.height = height;
+    cmd.scaleFactor = scaleFactor;
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context) return;
-    DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(_instance->context);
-    if (ctx->rdpei && ctx->rdpei->TouchBegin) {
-        ctx->rdpei->TouchBegin(ctx->rdpei, touchID, x, y, nullptr);
-    }
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::TouchBegin;
+    cmd.touchID = touchID;
+    cmd.touchX = x;
+    cmd.touchY = y;
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendTouchUpdateWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context) return;
-    DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(_instance->context);
-    if (ctx->rdpei && ctx->rdpei->TouchUpdate) {
-        ctx->rdpei->TouchUpdate(ctx->rdpei, touchID, x, y, nullptr);
-    }
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::TouchUpdate;
+    cmd.touchID = touchID;
+    cmd.touchX = x;
+    cmd.touchY = y;
+    [self enqueueInputCommand:cmd];
 }
 
 - (void)sendTouchEndWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    std::lock_guard<std::mutex> lock(_inputMutex);
-    if (!_connected.load() || !_instance || !_instance->context) return;
-    DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(_instance->context);
-    if (ctx->rdpei && ctx->rdpei->TouchEnd) {
-        ctx->rdpei->TouchEnd(ctx->rdpei, touchID, x, y, nullptr);
-    }
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::TouchEnd;
+    cmd.touchID = touchID;
+    cmd.touchX = x;
+    cmd.touchY = y;
+    [self enqueueInputCommand:cmd];
 }
 
 @end

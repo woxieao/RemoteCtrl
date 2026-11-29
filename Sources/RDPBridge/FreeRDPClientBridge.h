@@ -22,6 +22,7 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 @property (nonatomic, copy) NSString *domain;
 @property (nonatomic, assign) uint32_t desktopWidth;
 @property (nonatomic, assign) uint32_t desktopHeight;
+@property (nonatomic, assign) uint32_t desktopScaleFactor;
 @property (nonatomic, assign) DuoRDPCodecMode codecMode;
 @property (nonatomic, assign) DuoRDPTransportMode transportMode;
 @property (nonatomic, assign) BOOL enableClipboard;

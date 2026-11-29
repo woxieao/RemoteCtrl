@@ -28,6 +28,7 @@ public enum KeyCapRole: Sendable {
 public struct KeyCap: Identifiable, Sendable {
     public let id: String
     public let label: String
+    public let symbolName: String?
     public let shiftedLabel: String?
     public let widthWeight: CGFloat
     public let role: KeyCapRole
@@ -38,6 +39,7 @@ public struct KeyCap: Identifiable, Sendable {
     public init(
         id: String? = nil,
         label: String,
+        symbolName: String? = nil,
         shiftedLabel: String? = nil,
         widthWeight: CGFloat = 1.0,
         role: KeyCapRole,
@@ -45,8 +47,9 @@ public struct KeyCap: Identifiable, Sendable {
         character: Character? = nil,
         shiftedCharacter: Character? = nil
     ) {
-        self.id = id ?? "\(role)-\(label)"
+        self.id = id ?? "\(role)-\(label)-\(symbolName ?? "")"
         self.label = label
+        self.symbolName = symbolName
         self.shiftedLabel = shiftedLabel
         self.widthWeight = widthWeight
         self.role = role
@@ -76,6 +79,7 @@ public struct KeyCap: Identifiable, Sendable {
     public static func special(
         id: String? = nil,
         label: String,
+        symbolName: String? = nil,
         descriptor: RemoteKeyDescriptor,
         role: KeyCapRole = .action,
         weight: CGFloat = 1.2
@@ -83,6 +87,7 @@ public struct KeyCap: Identifiable, Sendable {
         KeyCap(
             id: id ?? "spec-\(label)-\(descriptor.id)",
             label: label,
+            symbolName: symbolName,
             widthWeight: weight,
             role: role,
             descriptor: descriptor
@@ -92,15 +97,46 @@ public struct KeyCap: Identifiable, Sendable {
     public static func modifier(
         id: String? = nil,
         label: String,
+        symbolName: String? = nil,
         descriptor: RemoteKeyDescriptor,
         weight: CGFloat = 1.25
     ) -> KeyCap {
         KeyCap(
             id: id ?? "mod-\(label)-\(descriptor.id)",
             label: label,
+            symbolName: symbolName,
             widthWeight: weight,
             role: .modifier,
             descriptor: descriptor
         )
+    }
+}
+
+/// High-frequency shortcut action rendered in the sleek Touch Bar strip above the keyboard.
+public struct KeyboardQuickAction: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let symbolName: String
+    public let modifiers: [RemoteKeyDescriptor]
+    public let key: RemoteKeyDescriptor?
+    public let asciiChar: Character?
+    public let terminalByte: UInt8?
+
+    public init(
+        id: String? = nil,
+        title: String,
+        symbolName: String,
+        modifiers: [RemoteKeyDescriptor] = [],
+        key: RemoteKeyDescriptor? = nil,
+        asciiChar: Character? = nil,
+        terminalByte: UInt8? = nil
+    ) {
+        self.id = id ?? "\(title)-\(symbolName)"
+        self.title = title
+        self.symbolName = symbolName
+        self.modifiers = modifiers
+        self.key = key
+        self.asciiChar = asciiChar
+        self.terminalByte = terminalByte
     }
 }

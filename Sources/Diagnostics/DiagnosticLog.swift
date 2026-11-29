@@ -29,6 +29,51 @@ public struct DiagnosticEntry: Identifiable, Sendable {
     }()
 }
 
+actor PersistentLogWriter {
+    private let fileURL: URL?
+
+    init() {
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let url = caches.appendingPathComponent("duordp-session.log")
+            self.fileURL = url
+            // Keep file bounded below 256 KB across launches
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+               let size = attrs[.size] as? NSNumber, size.intValue > 256_000,
+               let text = try? String(contentsOf: url, encoding: .utf8) {
+                let tail = String(text.suffix(96_000))
+                try? tail.write(to: url, atomically: true, encoding: .utf8)
+            }
+        } else {
+            self.fileURL = nil
+        }
+    }
+
+    func append(_ line: String) {
+        guard let url = fileURL, let data = (line + "\n").data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path) {
+            if let handle = try? FileHandle(forWritingTo: url) {
+                defer { try? handle.close() }
+                _ = try? handle.seekToEnd()
+                try? handle.write(contentsOf: data)
+            }
+        } else {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    func readAll() -> String {
+        guard let url = fileURL, let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return ""
+        }
+        return text
+    }
+
+    func clear() {
+        guard let url = fileURL else { return }
+        try? "".write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
 actor UDPLogForwarder {
     private var connection: NWConnection?
     private var currentEndpointKey: String = ""
@@ -66,6 +111,8 @@ public final class DiagnosticLog {
     public static let shared = DiagnosticLog()
 
     public private(set) var entries: [DiagnosticEntry] = []
+    public private(set) var persistedLogText: String = ""
+
     public var lanLogHost: String {
         didSet {
             UserDefaults.standard.set(lanLogHost, forKey: Self.hostKey)
@@ -81,6 +128,7 @@ public final class DiagnosticLog {
 
     private let maxEntries = 300
     private let forwarder = UDPLogForwarder()
+    private let writer = PersistentLogWriter()
     private static let hostKey = "duordp.diag.lanLogHost"
     private static let portKey = "duordp.diag.lanLogPort"
 
@@ -89,6 +137,12 @@ public final class DiagnosticLog {
         let savedPort = UserDefaults.standard.integer(forKey: Self.portKey)
         self.lanLogPort = savedPort > 0 ? UInt16(clamping: savedPort) : 19876
         syncForwarder()
+
+        Task {
+            let previous = await writer.readAll()
+            self.persistedLogText = previous
+            await writer.append("----- App Launch \(ISO8601DateFormatter().string(from: Date())) -----")
+        }
     }
 
     private func syncForwarder() {
@@ -107,15 +161,23 @@ public final class DiagnosticLog {
         }
         let line = entry.formattedLine
         Task {
+            await writer.append(line)
             await forwarder.send(line)
         }
     }
 
+    public func refreshPersistedLog() async {
+        persistedLogText = await writer.readAll()
+    }
+
     public func clear() {
         entries.removeAll()
+        persistedLogText = ""
+        Task { await writer.clear() }
     }
 
     public var exportText: String {
-        entries.map(\.formattedLine).joined(separator: "\n")
+        let current = entries.map(\.formattedLine).joined(separator: "\n")
+        return current.isEmpty ? persistedLogText : current
     }
 }

@@ -40,6 +40,7 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
         opts.domain = credentials.domain
         opts.desktopWidth = profile.desktopWidth
         opts.desktopHeight = profile.desktopHeight
+        opts.desktopScaleFactor = 150
         opts.enableClipboard = profile.enableClipboard
         opts.enableAudio = profile.enableAudio
         opts.enableMultiTouch = profile.enableMultiTouch
