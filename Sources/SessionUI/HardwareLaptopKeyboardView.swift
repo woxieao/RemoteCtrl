@@ -1,10 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Hardware-inspired 1:1 6-row physical laptop keyboard powered by UIKit multi-touch.
-/// Every touch sends real hardware key-down / key-up scancodes so remote Windows Microsoft Pinyin /
-/// Sogou IME, multi-finger shortcuts (Shift+A, Ctrl+C, Alt+Tab, Win+Space), and key repeat work identically
-/// to a physical USB laptop keyboard.
+/// Hardware-inspired physical laptop keyboard powered by UIKit multi-touch.
+/// Supports both Compact 5-Row (65% default) and Full 6-Row layouts, real RDP hardware scancodes,
+/// and unified modifier ergonomics (single-tap sticky highlight + 240ms H1 rigid-detent continuous hold).
 public struct HardwareLaptopKeyboardView: UIViewRepresentable {
     public let keyboard: KeyboardController
 
@@ -19,8 +18,10 @@ public struct HardwareLaptopKeyboardView: UIViewRepresentable {
     public func updateUIView(_ uiView: HardwareLaptopKeyboardUIView, context: Context) {
         uiView.sync(
             osKind: keyboard.activeOS,
-            rows: keyboard.layout.makeLaptopRows(),
-            isFnHeld: keyboard.isFnHeld,
+            density: keyboard.density,
+            rows: keyboard.layout.makeRows(density: keyboard.density),
+            modifierPhases: keyboard.hardwareModifierPhases,
+            fnPhase: keyboard.fnPhase,
             capsLockOn: keyboard.capsLockIndicator
         )
     }
@@ -36,29 +37,31 @@ public final class HardwareLaptopKeyboardUIView: UIView {
 
     private final class ActiveTouch {
         let cap: KeyCap
-        var repeatTask: Task<Void, Never>?
+        var asyncTask: Task<Void, Never>?
 
         init(cap: KeyCap) {
             self.cap = cap
         }
 
-        func cancelRepeat() {
-            repeatTask?.cancel()
-            repeatTask = nil
+        func cancelTask() {
+            asyncTask?.cancel()
+            asyncTask = nil
         }
     }
 
     private let keyboard: KeyboardController
     private var currentOS: RemoteKeyboardOS
+    private var currentDensity: KeyboardLayoutDensity
     private var rows: [KeyboardRow]
     private var slots: [KeySlot] = []
     private var activeTouches: [ObjectIdentifier: ActiveTouch] = [:]
     private var pressedKeyIDs: Set<String> = []
-    private var isFnHeld: Bool = false
+    private var modifierPhases: [String: HardwareModifierPhase] = [:]
+    private var fnPhase: HardwareModifierPhase = .off
     private var capsLockOn: Bool = false
 
-    private let keyGap: CGFloat = 3.5
-    private let rowGap: CGFloat = 4.0
+    private let keyGap: CGFloat = 4.0
+    private let rowGap: CGFloat = 4.5
     private let edgeInsetH: CGFloat = 4.0
     private let edgeInsetV: CGFloat = 2.0
 
@@ -66,14 +69,17 @@ public final class HardwareLaptopKeyboardUIView: UIView {
     private let charIdleColor = UIColor(red: 0.145, green: 0.153, blue: 0.175, alpha: 1.0)
     private let specialIdleColor = UIColor(red: 0.110, green: 0.118, blue: 0.138, alpha: 1.0)
     private let pressedColor = UIColor(red: 0.255, green: 0.275, blue: 0.330, alpha: 1.0)
-    private let modifierHeldColor = UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 0.88)
+    private let latchedColor = UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 0.86)
+    private let holdingColor = UIColor(red: 0.05, green: 0.56, blue: 1.0, alpha: 1.0)
+    private let holdingBorderColor = UIColor.white.withAlphaComponent(0.92)
     private let bevelTopColor = UIColor.white.withAlphaComponent(0.11)
     private let borderColor = UIColor.white.withAlphaComponent(0.07)
 
     public init(keyboard: KeyboardController) {
         self.keyboard = keyboard
         self.currentOS = keyboard.activeOS
-        self.rows = keyboard.layout.makeLaptopRows()
+        self.currentDensity = keyboard.density
+        self.rows = keyboard.layout.makeRows(density: keyboard.density)
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         isOpaque = false
@@ -84,19 +90,31 @@ public final class HardwareLaptopKeyboardUIView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    public func sync(osKind: RemoteKeyboardOS, rows: [KeyboardRow], isFnHeld: Bool, capsLockOn: Bool) {
+    public func sync(
+        osKind: RemoteKeyboardOS,
+        density: KeyboardLayoutDensity,
+        rows: [KeyboardRow],
+        modifierPhases: [String: HardwareModifierPhase],
+        fnPhase: HardwareModifierPhase,
+        capsLockOn: Bool
+    ) {
         var needsRelayout = false
         var needsRedraw = false
 
-        if osKind != currentOS {
+        if osKind != currentOS || density != currentDensity {
             releaseAllActiveTouches()
             currentOS = osKind
+            currentDensity = density
             self.rows = rows
             needsRelayout = true
             needsRedraw = true
         }
-        if self.isFnHeld != isFnHeld {
-            self.isFnHeld = isFnHeld
+        if self.modifierPhases != modifierPhases {
+            self.modifierPhases = modifierPhases
+            needsRedraw = true
+        }
+        if self.fnPhase != fnPhase {
+            self.fnPhase = fnPhase
             needsRedraw = true
         }
         if self.capsLockOn != capsLockOn {
@@ -141,6 +159,7 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             let totalWidthWeight = row.items.reduce(CGFloat(0)) { $0 + $1.widthWeight }
             let totalItemGap = keyGap * CGFloat(max(0, row.items.count - 1))
             let availW = max(1, usableW - totalItemGap)
+            let compactRow = (currentDensity == .full && rowIndex == 0)
 
             var x = edgeInsetH
             for item in row.items {
@@ -150,7 +169,7 @@ public final class HardwareLaptopKeyboardUIView: UIView {
                     slots.append(KeySlot(
                         cap: cap,
                         frame: CGRect(x: x, y: y, width: itemW, height: rowH),
-                        isCompactHeight: rowIndex == 0
+                        isCompactHeight: compactRow
                     ))
                 case let .stacked(top, bottom, _):
                     let innerGap: CGFloat = 2.0
@@ -176,7 +195,6 @@ public final class HardwareLaptopKeyboardUIView: UIView {
         if let direct = slots.first(where: { $0.frame.contains(point) }) {
             return direct
         }
-        // Forgiving nearest-slot fallback for touches landing on the 3.5pt gap between keycaps
         var best: KeySlot?
         var bestDist = CGFloat(14.0)
         for slot in slots {
@@ -202,11 +220,20 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             let active = ActiveTouch(cap: hit.cap)
             activeTouches[key] = active
             pressedKeyIDs.insert(hit.cap.id)
-            keyboard.physicalKeyDown(hit.cap)
-            scheduleRepeatIfNeeded(for: key, cap: hit.cap)
+
+            if hit.cap.isModifierOrFn {
+                keyboard.hardwareModifierTouchDown(hit.cap)
+                scheduleModifierHoldDetent(for: key, cap: hit.cap)
+            } else {
+                keyboard.physicalKeyDown(hit.cap)
+                scheduleRepeatIfNeeded(for: key, cap: hit.cap)
+            }
             dirty = true
         }
-        if dirty { setNeedsDisplay() }
+        if dirty {
+            syncLocalPhasesFromController()
+            setNeedsDisplay()
+        }
     }
 
     public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -222,32 +249,56 @@ public final class HardwareLaptopKeyboardUIView: UIView {
         for touch in touches {
             let key = ObjectIdentifier(touch)
             guard let active = activeTouches.removeValue(forKey: key) else { continue }
-            active.cancelRepeat()
-            // Only send keyUp if no other finger is simultaneously holding the exact same keycap
+            active.cancelTask()
             let stillHeld = activeTouches.values.contains { $0.cap.id == active.cap.id }
             if !stillHeld {
                 pressedKeyIDs.remove(active.cap.id)
-                keyboard.physicalKeyUp(active.cap)
+                if active.cap.isModifierOrFn {
+                    keyboard.hardwareModifierTouchUp(active.cap)
+                } else {
+                    keyboard.physicalKeyUp(active.cap)
+                }
             }
             dirty = true
         }
-        if dirty { setNeedsDisplay() }
+        if dirty {
+            syncLocalPhasesFromController()
+            setNeedsDisplay()
+        }
     }
 
     private func releaseAllActiveTouches() {
         for active in activeTouches.values {
-            active.cancelRepeat()
+            active.cancelTask()
         }
         activeTouches.removeAll()
         pressedKeyIDs.removeAll()
         keyboard.releaseAllKeys()
+        syncLocalPhasesFromController()
         setNeedsDisplay()
     }
 
-    private func scheduleRepeatIfNeeded(for touchKey: ObjectIdentifier, cap: KeyCap) {
-        guard cap.repeatable else { return }
+    private func syncLocalPhasesFromController() {
+        modifierPhases = keyboard.hardwareModifierPhases
+        fnPhase = keyboard.fnPhase
+        capsLockOn = keyboard.capsLockIndicator
+    }
+
+    /// Fires H1 rigid detent + white hold border after 240ms continuous hold on a modifier/Fn key.
+    private func scheduleModifierHoldDetent(for touchKey: ObjectIdentifier, cap: KeyCap) {
         guard let active = activeTouches[touchKey] else { return }
-        active.repeatTask = Task { @MainActor [weak self] in
+        active.asyncTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard !Task.isCancelled, let self, self.activeTouches[touchKey] != nil else { return }
+            self.keyboard.hardwareModifierHoldDetentReached(cap)
+            self.syncLocalPhasesFromController()
+            self.setNeedsDisplay()
+        }
+    }
+
+    private func scheduleRepeatIfNeeded(for touchKey: ObjectIdentifier, cap: KeyCap) {
+        guard cap.repeatable, let active = activeTouches[touchKey] else { return }
+        active.asyncTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(360))
             while !Task.isCancelled {
                 guard let self, self.activeTouches[touchKey] != nil else { return }
@@ -266,15 +317,21 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             let cap = slot.cap
             let frame = slot.frame
             let isPressed = pressedKeyIDs.contains(cap.id)
-            let isModifierOrFn = cap.role == .modifier || cap.role == .fnToggle
+            let modPhase: HardwareModifierPhase = cap.isModifierOrFn
+                ? (cap.role == .fnToggle ? fnPhase : (modifierPhases[cap.id] ?? .off))
+                : .off
             let isCharKey = cap.role == .character
 
-            let cornerRadius: CGFloat = slot.isCompactHeight ? 4.5 : 6.0
+            let cornerRadius: CGFloat = slot.isCompactHeight ? 5.0 : 6.5
             let path = UIBezierPath(roundedRect: frame, cornerRadius: cornerRadius)
 
             let fill: UIColor
-            if isPressed {
-                fill = isModifierOrFn ? modifierHeldColor : pressedColor
+            if modPhase == .holding {
+                fill = holdingColor
+            } else if modPhase == .latched {
+                fill = latchedColor
+            } else if isPressed {
+                fill = pressedColor
             } else {
                 fill = isCharKey ? charIdleColor : specialIdleColor
             }
@@ -283,8 +340,7 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             fill.setFill()
             path.fill()
 
-            // Crisp top specular hairline for physical hardware keycap feel
-            if !isPressed {
+            if !isPressed && modPhase == .off {
                 ctx.addPath(path.cgPath)
                 ctx.clip()
                 bevelTopColor.setFill()
@@ -292,8 +348,14 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             }
             ctx.restoreGState()
 
-            borderColor.setStroke()
-            path.lineWidth = 0.6
+            // Crisp bright white border distinguishes continuous hold (.holding) from single-tap sticky (.latched)
+            if modPhase == .holding {
+                holdingBorderColor.setStroke()
+                path.lineWidth = 1.6
+            } else {
+                borderColor.setStroke()
+                path.lineWidth = 0.6
+            }
             path.stroke()
 
             // CapsLock LED indicator dot
@@ -304,26 +366,25 @@ public final class HardwareLaptopKeyboardUIView: UIView {
                 UIBezierPath(ovalIn: dotRect).fill()
             }
 
-            drawLegend(for: slot, isPressed: isPressed)
+            drawLegend(for: slot, isHighlighted: isPressed || modPhase.isActive)
         }
     }
 
-    private func drawLegend(for slot: KeySlot, isPressed: Bool) {
+    private func drawLegend(for slot: KeySlot, isHighlighted: Bool) {
         let cap = slot.cap
         let frame = slot.frame
-        let primaryColor = isPressed ? UIColor.white : UIColor.white.withAlphaComponent(0.90)
-        let secondaryColor = UIColor.white.withAlphaComponent(isPressed ? 0.85 : 0.44)
+        let primaryColor = isHighlighted ? UIColor.white : UIColor.white.withAlphaComponent(0.92)
+        let secondaryColor = UIColor.white.withAlphaComponent(isHighlighted ? 0.85 : 0.44)
 
-        // Dynamic Fn legend swap (Home / End / PgUp / PgDn / Ins)
-        if isFnHeld, let fnLabel = cap.fnLabel {
-            let fontSize: CGFloat = slot.isCompactHeight ? 9.5 : 10.5
+        // Dynamic Fn legend swap (F1-F12, `~, Home/End/PgUp/PgDn, Ins)
+        if fnPhase.isActive, let fnLabel = cap.fnLabel {
+            let fontSize: CGFloat = slot.isCompactHeight ? 9.5 : 11.5
             drawCenteredText(fnLabel, in: frame, font: .systemFont(ofSize: fontSize, weight: .semibold), color: UIColor.systemCyan)
             return
         }
 
-        // SF Symbol centered icon for hardware keys (Win, Cmd, Shift, Backspace, Enter, Arrows, Tab)
         if let sym = cap.symbolName {
-            let pointSize: CGFloat = slot.isCompactHeight ? 10.5 : (cap.role == .navigation ? 11.5 : 13.0)
+            let pointSize: CGFloat = slot.isCompactHeight ? 11.0 : (cap.role == .navigation ? 12.5 : 14.0)
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
             if let image = UIImage(systemName: sym, withConfiguration: config)?.withTintColor(primaryColor, renderingMode: .alwaysOriginal) {
                 let sz = image.size
@@ -338,22 +399,21 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             }
         }
 
-        // Dual-legend keycap (e.g., 1/!, [/ {, ;/:)
         if let shiftLabel = cap.shiftLabel {
-            let shiftFont = UIFont.systemFont(ofSize: 9.0, weight: .medium)
+            let shiftFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
             let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: secondaryColor]
             let shiftNS = shiftLabel as NSString
             let shiftSize = shiftNS.size(withAttributes: shiftAttrs)
             shiftNS.draw(
-                at: CGPoint(x: frame.minX + 5, y: frame.minY + 3),
+                at: CGPoint(x: frame.minX + 5.5, y: frame.minY + 3.5),
                 withAttributes: shiftAttrs
             )
 
-            let mainFont = UIFont.systemFont(ofSize: 13.0, weight: .medium)
+            let mainFont = UIFont.systemFont(ofSize: 14.0, weight: .medium)
             let mainAttrs: [NSAttributedString.Key: Any] = [.font: mainFont, .foregroundColor: primaryColor]
             let mainNS = cap.label as NSString
             let mainSize = mainNS.size(withAttributes: mainAttrs)
-            let mainY = max(frame.minY + shiftSize.height + 1, frame.maxY - mainSize.height - 4)
+            let mainY = max(frame.minY + shiftSize.height + 1, frame.maxY - mainSize.height - 4.5)
             mainNS.draw(
                 at: CGPoint(x: frame.midX - mainSize.width * 0.5 + 2, y: mainY),
                 withAttributes: mainAttrs
@@ -361,15 +421,14 @@ public final class HardwareLaptopKeyboardUIView: UIView {
             return
         }
 
-        // Single-legend keycap (letters, Esc, F1–F12, Ctrl, Alt, Fn, Caps)
         guard !cap.label.isEmpty else { return }
         let fontSize: CGFloat
         if slot.isCompactHeight {
-            fontSize = 10.0
+            fontSize = 10.5
         } else if cap.role == .character {
-            fontSize = 14.0
+            fontSize = 15.0
         } else {
-            fontSize = 11.0
+            fontSize = 11.5
         }
         let weight: UIFont.Weight = cap.role == .character ? .medium : .semibold
         drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: fontSize, weight: weight), color: primaryColor)

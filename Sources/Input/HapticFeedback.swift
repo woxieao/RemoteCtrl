@@ -1,35 +1,4 @@
-import Foundation
 import UIKit
-
-public enum KeyboardHapticMode: String, CaseIterable, Sendable, Identifiable {
-    case modifiersOnly
-    case allKeys
-    case off
-
-    public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .modifiersOnly: "仅功能键震动"
-        case .allKeys: "全键轻震"
-        case .off: "关闭震动"
-        }
-    }
-
-    private static let storageKey = "duordp.keyboard.haptic.mode"
-
-    public static func loadSaved() -> KeyboardHapticMode {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let mode = KeyboardHapticMode(rawValue: raw) else {
-            return .modifiersOnly
-        }
-        return mode
-    }
-
-    public func save() {
-        UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
-    }
-}
 
 /// Centralized semantic tactile feedback so views never scatter ad-hoc UIImpactFeedbackGenerator instances.
 @MainActor
@@ -75,29 +44,31 @@ public enum HapticFeedback {
         medium.impactOccurred(intensity: 0.90)
     }
 
-    /// Subtle tactile tap for accessory buttons.
+    /// Subtle tactile tap for accessory ribbon buttons.
     public static func keyTap() {
         light.impactOccurred(intensity: 0.42)
     }
 
-    /// Hardware laptop keyboard tactile feedback respecting user preference.
-    public static func laptopKeyDown(isSpecial: Bool, mode: KeyboardHapticMode) {
-        switch mode {
-        case .off:
-            return
-        case .modifiersOnly:
-            guard isSpecial else { return }
-            rigid.impactOccurred(intensity: 0.48)
-        case .allKeys:
-            if isSpecial {
-                rigid.impactOccurred(intensity: 0.48)
-            } else {
-                light.impactOccurred(intensity: 0.24)
-            }
-        }
+    // MARK: - H1 Tiered Tactile Feedback for Hardware Keyboard Modifiers
+
+    /// Initial touch on Ctrl / Alt / Win / Shift / Fn / Caps (clean light tap).
+    public static func modifierTap() {
+        light.impactOccurred(intensity: 0.48)
+        rigid.prepare()
     }
 
-    /// Switching console mode, layer, or pointer strategy.
+    /// Crisp detent fired after holding a modifier >= 240ms (entering continuous multi-combo hold).
+    public static func modifierHoldEngaged() {
+        rigid.impactOccurred(intensity: 0.78)
+        soft.prepare()
+    }
+
+    /// Subtle spring rebound when releasing a continuously held modifier.
+    public static func modifierHoldReleased() {
+        soft.impactOccurred(intensity: 0.45)
+    }
+
+    /// Switching console mode, layout density, or pointer strategy.
     public static func modeSwitch() {
         selection.selectionChanged()
     }

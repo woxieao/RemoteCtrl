@@ -6,10 +6,49 @@ public enum KeyboardLayer: Sendable {
     case fn
 }
 
+public enum KeyboardLayoutDensity: String, CaseIterable, Sendable, Identifiable {
+    case compact
+    case full
+
+    public var id: String { rawValue }
+
+    public var displayTitle: String {
+        switch self {
+        case .compact: "紧凑键盘（5 行）"
+        case .full: "完整键盘（6 行）"
+        }
+    }
+
+    private static let storageKey = "duordp.keyboard.layout.density"
+
+    public static func loadSaved() -> KeyboardLayoutDensity {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey),
+              let saved = KeyboardLayoutDensity(rawValue: raw) else {
+            return .compact
+        }
+        return saved
+    }
+
+    public func save() {
+        UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
+    }
+}
+
 public enum ModifierLatchState: Sendable {
     case off
     case oneShot
     case locked
+
+    public var isActive: Bool { self != .off }
+}
+
+/// Visual & behavioral phase of a hardware keyboard modifier (Ctrl / Alt / Win / Shift / Fn).
+public enum HardwareModifierPhase: Sendable, Equatable {
+    case off
+    /// Single-tap sticky: highlighted blue, armed for the next key and auto-released upon execution.
+    case latched
+    /// Continuous hold (>= 240ms detent or held while pressing another key): highlighted blue + crisp white ring until lifted.
+    case holding
 
     public var isActive: Bool { self != .off }
 }
@@ -63,20 +102,17 @@ public struct KeyCap: Identifiable, Sendable {
         self.repeatable = repeatable
     }
 
-    public var isTactileSpecial: Bool {
-        switch role {
-        case .modifier, .action, .fnToggle, .capsLock:
-            return true
-        case .character, .navigation, .symbol:
-            return false
-        }
+    public var isModifierOrFn: Bool {
+        role == .modifier || role == .fnToggle
     }
 
     public static func character(
         _ char: Character,
         label: String? = nil,
         shiftLabel: String? = nil,
-        widthWeight: CGFloat = 1.0
+        widthWeight: CGFloat = 1.0,
+        fnDescriptor: RemoteKeyDescriptor? = nil,
+        fnLabel: String? = nil
     ) -> KeyCap {
         let primary = label ?? String(char).uppercased()
         return KeyCap(
@@ -86,6 +122,8 @@ public struct KeyCap: Identifiable, Sendable {
             widthWeight: widthWeight,
             role: .character,
             descriptor: RemoteKeyboardPresets.physicalKey(forASCII: char),
+            fnDescriptor: fnDescriptor,
+            fnLabel: fnLabel,
             text: String(char),
             repeatable: true
         )

@@ -307,12 +307,12 @@ public struct RemoteSessionView: View {
                         Label("还原 100% 画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
                     }
                 }
-                Picker("键盘震动", selection: Binding(
-                    get: { session.keyboard.hapticMode },
-                    set: { session.keyboard.setHapticMode($0) }
+                Picker("键盘布局", selection: Binding(
+                    get: { session.keyboard.density },
+                    set: { session.keyboard.setDensity($0) }
                 )) {
-                    ForEach(KeyboardHapticMode.allCases) { mode in
-                        Text(mode.displayTitle).tag(mode)
+                    ForEach(KeyboardLayoutDensity.allCases) { density in
+                        Text(density.displayTitle).tag(density)
                     }
                 }
                 Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {

@@ -28,7 +28,9 @@ public struct LowerInputDeckView: View {
                 switch session.deck.mode {
                 case .laptopDeck:
                     if session.isGraphical {
-                        let keyboardHeight = min(232, max(168, availableHeight * 0.56))
+                        let ratio: CGFloat = session.keyboard.density == .compact ? 0.57 : 0.59
+                        let maxKBH: CGFloat = session.keyboard.density == .compact ? 228 : 242
+                        let keyboardHeight = min(maxKBH, max(168, availableHeight * ratio))
                         VStack(spacing: 5) {
                             HardwareLaptopKeyboardView(keyboard: session.keyboard)
                                 .frame(maxWidth: .infinity)
@@ -167,12 +169,12 @@ public struct LowerInputDeckView: View {
                 }
             }
 
-            Picker("键盘震动", selection: Binding(
-                get: { session.keyboard.hapticMode },
-                set: { session.keyboard.setHapticMode($0) }
+            Picker("键盘布局", selection: Binding(
+                get: { session.keyboard.density },
+                set: { session.keyboard.setDensity($0) }
             )) {
-                ForEach(KeyboardHapticMode.allCases) { mode in
-                    Text(mode.displayTitle).tag(mode)
+                ForEach(KeyboardLayoutDensity.allCases) { density in
+                    Text(density.displayTitle).tag(density)
                 }
             }
 

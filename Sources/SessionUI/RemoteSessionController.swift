@@ -105,11 +105,31 @@ public final class RemoteSessionController {
             return (profile.desktopWidth, profile.desktopHeight, lockedScaleFactor ?? 150)
         }
 
+        let scale: UInt32
+        if let locked = lockedScaleFactor {
+            scale = locked
+        } else {
+            // Lock DPI once per session: 150% on iPhone / Duo, 125% on full-size iPads
+            let initial: UInt32 = min(viewportSize.width, viewportSize.height) < 760 ? 150 : 125
+            lockedScaleFactor = initial
+            scale = initial
+        }
+
         let effScale = min(displayScale, 2.0)
         var rawW = viewportSize.width * effScale
         var rawH = viewportSize.height * effScale
 
-        let maxLongEdge: CGFloat = 2200
+        // Guarantee Windows-accepted minimum logical short edge (>= 600 logical px, e.g. 900 physical px at 150% DPI)
+        // so ultra-wide landscape splits (e.g. 951x334pt) scale proportionally to ~2562x900 instead of being rejected.
+        let minShortEdge = CGFloat(scale) / 100.0 * 600.0
+        let currentShort = min(rawW, rawH)
+        if currentShort < minShortEdge, currentShort > 0 {
+            let boost = minShortEdge / currentShort
+            rawW *= boost
+            rawH *= boost
+        }
+
+        let maxLongEdge: CGFloat = 3072
         let minLongEdge: CGFloat = 1280
         let longEdge = max(rawW, rawH)
         if longEdge > maxLongEdge {
@@ -124,16 +144,6 @@ public final class RemoteSessionController {
 
         let w = UInt32(max(640, min(3840, (Int(rawW.rounded()) / 2) * 2)))
         let h = UInt32(max(480, min(2400, (Int(rawH.rounded()) / 2) * 2)))
-
-        let scale: UInt32
-        if let locked = lockedScaleFactor {
-            scale = locked
-        } else {
-            // Lock DPI once per session: 150% on iPhone / Duo, 125% on full-size iPads
-            let initial: UInt32 = min(viewportSize.width, viewportSize.height) < 760 ? 150 : 125
-            lockedScaleFactor = initial
-            scale = initial
-        }
         return (w, h, scale)
     }
 

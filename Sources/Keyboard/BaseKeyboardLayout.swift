@@ -1,17 +1,208 @@
 import Foundation
 
-/// Template-method base class defining both:
-/// 1. The 1:1 6-row physical laptop keyboard (pure hardware scancodes driving remote OS IME directly).
-/// 2. The native iOS keyboard `inputAccessoryView` modifier & shortcut strip.
+/// Template-method base class defining:
+/// 1. Default Compact 5-Row (65%) physical laptop layout (tall spacious keycaps, full-height Inverted-T arrows, Fn->F1-F12).
+/// 2. Full 6-Row standard laptop layout (dedicated Esc/F1-F12/Del row + dual L/R modifiers).
+/// 3. Native iOS keyboard `inputAccessoryView` modifier & shortcut strip.
 open class BaseKeyboardLayout: @unchecked Sendable {
     public init() {}
 
     open var osKind: RemoteKeyboardOS { .windows }
     open var displayTitle: String { osKind.displayTitle }
 
-    // MARK: - 1:1 Standard 6-Row Physical Laptop Layout (Every Row = 14.65u)
+    public func makeRows(density: KeyboardLayoutDensity) -> [KeyboardRow] {
+        switch density {
+        case .compact:
+            makeCompactLaptopRows()
+        case .full:
+            makeFullLaptopRows()
+        }
+    }
 
-    open func makeLaptopRows() -> [KeyboardRow] {
+    // MARK: - Compact 5-Row (65%) Laptop Layout (Every Row = 14.50u)
+
+    open func makeCompactLaptopRows() -> [KeyboardRow] {
+        [
+            makeCompactNumberRow(),
+            makeCompactTopAlphaRow(),
+            makeCompactHomeAlphaRow(),
+            makeCompactBottomAlphaRow(),
+            makeCompactBottomModifierRow()
+        ]
+    }
+
+    open func makeCompactNumberRow() -> KeyboardRow {
+        let fKeys = RemoteKeyboardPresets.functionKeys
+        return KeyboardRow(id: "c-row-num", heightWeight: 1.0, items: [
+            .single(.special(
+                id: "c-esc",
+                label: "Esc",
+                widthWeight: 1.15,
+                descriptor: RemoteKeyboardPresets.escape,
+                fnDescriptor: RemoteKeyboardPresets.physicalKey(forASCII: "`"),
+                fnLabel: "`~"
+            )),
+            .single(.character("1", label: "1", shiftLabel: "!", fnDescriptor: fKeys[0], fnLabel: "F1")),
+            .single(.character("2", label: "2", shiftLabel: "@", fnDescriptor: fKeys[1], fnLabel: "F2")),
+            .single(.character("3", label: "3", shiftLabel: "#", fnDescriptor: fKeys[2], fnLabel: "F3")),
+            .single(.character("4", label: "4", shiftLabel: "$", fnDescriptor: fKeys[3], fnLabel: "F4")),
+            .single(.character("5", label: "5", shiftLabel: "%", fnDescriptor: fKeys[4], fnLabel: "F5")),
+            .single(.character("6", label: "6", shiftLabel: "^", fnDescriptor: fKeys[5], fnLabel: "F6")),
+            .single(.character("7", label: "7", shiftLabel: "&", fnDescriptor: fKeys[6], fnLabel: "F7")),
+            .single(.character("8", label: "8", shiftLabel: "*", fnDescriptor: fKeys[7], fnLabel: "F8")),
+            .single(.character("9", label: "9", shiftLabel: "(", fnDescriptor: fKeys[8], fnLabel: "F9")),
+            .single(.character("0", label: "0", shiftLabel: ")", fnDescriptor: fKeys[9], fnLabel: "F10")),
+            .single(.character("-", label: "-", shiftLabel: "_", fnDescriptor: fKeys[10], fnLabel: "F11")),
+            .single(.character("=", label: "=", shiftLabel: "+", fnDescriptor: fKeys[11], fnLabel: "F12")),
+            .single(.special(
+                id: "c-bs",
+                label: "⌫",
+                symbolName: "delete.left",
+                widthWeight: 1.35,
+                descriptor: RemoteKeyboardPresets.backspace,
+                repeatable: true
+            ))
+        ])
+    }
+
+    open func makeCompactTopAlphaRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-qwerty", heightWeight: 1.0, items: [
+            .single(.special(id: "c-tab", label: "Tab", symbolName: "arrow.right.to.line", widthWeight: 1.40, descriptor: RemoteKeyboardPresets.tab, repeatable: true)),
+            .single(.character("q")),
+            .single(.character("w")),
+            .single(.character("e")),
+            .single(.character("r")),
+            .single(.character("t")),
+            .single(.character("y")),
+            .single(.character("u")),
+            .single(.character("i")),
+            .single(.character("o")),
+            .single(.character("p")),
+            .single(.character("[", label: "[", shiftLabel: "{")),
+            .single(.character("]", label: "]", shiftLabel: "}")),
+            .single(.character("\\", label: "\\", shiftLabel: "|", widthWeight: 1.10))
+        ])
+    }
+
+    open func makeCompactHomeAlphaRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-asdf", heightWeight: 1.0, items: [
+            .single(KeyCap(id: "c-caps", label: "Caps", widthWeight: 1.65, role: .capsLock, descriptor: RemoteKeyboardPresets.capsLock)),
+            .single(.character("a")),
+            .single(.character("s")),
+            .single(.character("d")),
+            .single(.character("f")),
+            .single(.character("g")),
+            .single(.character("h")),
+            .single(.character("j")),
+            .single(.character("k")),
+            .single(.character("l")),
+            .single(.character(";", label: ";", shiftLabel: ":")),
+            .single(.character("'", label: "'", shiftLabel: "\"")),
+            .single(.special(
+                id: "c-enter",
+                label: "Enter",
+                symbolName: "return",
+                widthWeight: 1.85,
+                descriptor: RemoteKeyboardPresets.enter,
+                repeatable: true
+            ))
+        ])
+    }
+
+    open func makeCompactBottomAlphaRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-zxcv", heightWeight: 1.0, items: [
+            .single(.modifier(id: "c-lshift", label: "Shift", symbolName: "shift", widthWeight: 2.15, descriptor: RemoteKeyboardPresets.leftShift)),
+            .single(.character("z")),
+            .single(.character("x")),
+            .single(.character("c")),
+            .single(.character("v")),
+            .single(.character("b")),
+            .single(.character("n")),
+            .single(.character("m")),
+            .single(.character(",", label: ",", shiftLabel: "<")),
+            .single(.character(".", label: ".", shiftLabel: ">")),
+            .single(.character("/", label: "/", shiftLabel: "?")),
+            .single(.special(
+                id: "c-up",
+                label: "↑",
+                symbolName: "chevron.up",
+                widthWeight: 1.15,
+                descriptor: RemoteKeyboardPresets.up,
+                fnDescriptor: RemoteKeyboardPresets.pageUp,
+                fnLabel: "PgUp",
+                role: .navigation,
+                repeatable: true
+            )),
+            .single(.special(
+                id: "c-del",
+                label: "Del",
+                widthWeight: 1.20,
+                descriptor: RemoteKeyboardPresets.deleteKey,
+                fnDescriptor: RemoteKeyboardPresets.insertKey,
+                fnLabel: "Ins",
+                repeatable: true
+            ))
+        ])
+    }
+
+    open func makeCompactBottomModifierRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-mod", heightWeight: 1.08, items: [
+            .single(KeyCap(id: "c-fn", label: "Fn", widthWeight: 1.10, role: .fnToggle)),
+            .single(.modifier(id: "c-lctrl", label: "Ctrl", widthWeight: 1.25, descriptor: RemoteKeyboardPresets.leftCtrl)),
+            .single(.modifier(id: "c-win", label: "Win", symbolName: "square.grid.2x2.fill", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.leftWin)),
+            .single(.modifier(id: "c-lalt", label: "Alt", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.leftAlt)),
+            .single(.special(id: "c-space", label: "", widthWeight: 6.25, descriptor: RemoteKeyboardPresets.space, role: .character, repeatable: true)),
+            makeCompactLeftArrowItem(),
+            makeCompactDownArrowItem(),
+            makeCompactRightArrowItem()
+        ])
+    }
+
+    public func makeCompactLeftArrowItem() -> KeyboardRowItem {
+        .single(.special(
+            id: "c-left",
+            label: "←",
+            symbolName: "chevron.left",
+            widthWeight: 1.15,
+            descriptor: RemoteKeyboardPresets.left,
+            fnDescriptor: RemoteKeyboardPresets.home,
+            fnLabel: "Home",
+            role: .navigation,
+            repeatable: true
+        ))
+    }
+
+    public func makeCompactDownArrowItem() -> KeyboardRowItem {
+        .single(.special(
+            id: "c-down",
+            label: "↓",
+            symbolName: "chevron.down",
+            widthWeight: 1.15,
+            descriptor: RemoteKeyboardPresets.down,
+            fnDescriptor: RemoteKeyboardPresets.pageDown,
+            fnLabel: "PgDn",
+            role: .navigation,
+            repeatable: true
+        ))
+    }
+
+    public func makeCompactRightArrowItem() -> KeyboardRowItem {
+        .single(.special(
+            id: "c-right",
+            label: "→",
+            symbolName: "chevron.right",
+            widthWeight: 1.20,
+            descriptor: RemoteKeyboardPresets.right,
+            fnDescriptor: RemoteKeyboardPresets.end,
+            fnLabel: "End",
+            role: .navigation,
+            repeatable: true
+        ))
+    }
+
+    // MARK: - Full 6-Row Standard Laptop Layout (Every Row = 14.65u)
+
+    open func makeFullLaptopRows() -> [KeyboardRow] {
         [
             makeFunctionRow(),
             makeNumberRow(),
@@ -260,6 +451,19 @@ public final class WindowsKeyboardLayout: BaseKeyboardLayout, @unchecked Sendabl
 public final class MacOSKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
     public override var osKind: RemoteKeyboardOS { .macOS }
 
+    public override func makeCompactBottomModifierRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-mod-mac", heightWeight: 1.08, items: [
+            .single(KeyCap(id: "c-fn", label: "fn", widthWeight: 1.10, role: .fnToggle)),
+            .single(.modifier(id: "c-lctrl", label: "⌃", symbolName: "control", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.leftCtrl)),
+            .single(.modifier(id: "c-lopt", label: "⌥", symbolName: "option", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.leftOption)),
+            .single(.modifier(id: "c-lcmd", label: "⌘", symbolName: "command", widthWeight: 1.30, descriptor: RemoteKeyboardPresets.leftCmd)),
+            .single(.special(id: "c-space", label: "", widthWeight: 6.20, descriptor: RemoteKeyboardPresets.space, role: .character, repeatable: true)),
+            makeCompactLeftArrowItem(),
+            makeCompactDownArrowItem(),
+            makeCompactRightArrowItem()
+        ])
+    }
+
     public override func makeBottomModifierRow() -> KeyboardRow {
         KeyboardRow(id: "row-mod-mac", heightWeight: 1.08, items: [
             .single(KeyCap(id: "row6-fn", label: "fn", widthWeight: 1.00, role: .fnToggle)),
@@ -300,6 +504,19 @@ public final class MacOSKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable 
 
 public final class LinuxKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
     public override var osKind: RemoteKeyboardOS { .linux }
+
+    public override func makeCompactBottomModifierRow() -> KeyboardRow {
+        KeyboardRow(id: "c-row-mod-linux", heightWeight: 1.08, items: [
+            .single(KeyCap(id: "c-fn", label: "Fn", widthWeight: 1.10, role: .fnToggle)),
+            .single(.modifier(id: "c-lctrl", label: "Ctrl", widthWeight: 1.25, descriptor: RemoteKeyboardPresets.leftCtrl)),
+            .single(.modifier(id: "c-super", label: "Super", symbolName: "command.square", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.superKey)),
+            .single(.modifier(id: "c-lalt", label: "Alt", widthWeight: 1.20, descriptor: RemoteKeyboardPresets.leftAlt)),
+            .single(.special(id: "c-space", label: "", widthWeight: 6.25, descriptor: RemoteKeyboardPresets.space, role: .character, repeatable: true)),
+            makeCompactLeftArrowItem(),
+            makeCompactDownArrowItem(),
+            makeCompactRightArrowItem()
+        ])
+    }
 
     public override func makeBottomModifierRow() -> KeyboardRow {
         KeyboardRow(id: "row-mod-linux", heightWeight: 1.08, items: [
