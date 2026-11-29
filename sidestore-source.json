@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T13:32:03Z",
-      "versionDescription": "refactor: redesign input architecture, minimal host form, and Duo dual-mode lower deck",
+      "versionDate": "2026-11-29T13:49:47Z",
+      "versionDescription": "fix: adaptive full-fill display, laptop keycap ratio/icons, game-grade edge deferral, OOM/thread-safe RDP bridge, persistent logs, and auto-reconnect",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 3820137,
+      "size": 3888913,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "4",
-          "date": "2026-11-29T13:32:03Z",
-          "localizedDescription": "refactor: redesign input architecture, minimal host form, and Duo dual-mode lower deck",
+          "buildVersion": "5",
+          "date": "2026-11-29T13:49:47Z",
+          "localizedDescription": "fix: adaptive full-fill display, laptop keycap ratio/icons, game-grade edge deferral, OOM/thread-safe RDP bridge, persistent logs, and auto-reconnect",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 3820137,
+          "size": 3888913,
           "minOSVersion": "17.0"
         }
       ],
