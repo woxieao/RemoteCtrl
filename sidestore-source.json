@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T12:15:00Z",
-      "versionDescription": "Fix FreeRDP 3 static channel registration (0x00020001) and add wLog diagnostics.",
+      "versionDate": "2026-11-29T13:32:03Z",
+      "versionDescription": "refactor: redesign input architecture, minimal host form, and Duo dual-mode lower deck",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 3731004,
+      "size": 3820137,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "1",
-          "date": "2026-11-29T12:15:00Z",
-          "localizedDescription": "Fix FreeRDP 3 static channel registration (0x00020001) and add wLog diagnostics.",
+          "buildVersion": "4",
+          "date": "2026-11-29T13:32:03Z",
+          "localizedDescription": "refactor: redesign input architecture, minimal host form, and Duo dual-mode lower deck",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 3731004,
+          "size": 3820137,
           "minOSVersion": "17.0"
         }
       ],
