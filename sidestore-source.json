@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T13:49:47Z",
-      "versionDescription": "fix: adaptive full-fill display, laptop keycap ratio/icons, game-grade edge deferral, OOM/thread-safe RDP bridge, persistent logs, and auto-reconnect",
+      "versionDate": "2026-11-29T14:04:18Z",
+      "versionDescription": "refactor: native iOS/third-party keyboard bridge with OS modifier ribbon and above-keyboard mini trackpad",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 3888913,
+      "size": 3877002,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "5",
-          "date": "2026-11-29T13:49:47Z",
-          "localizedDescription": "fix: adaptive full-fill display, laptop keycap ratio/icons, game-grade edge deferral, OOM/thread-safe RDP bridge, persistent logs, and auto-reconnect",
+          "buildVersion": "6",
+          "date": "2026-11-29T14:04:18Z",
+          "localizedDescription": "refactor: native iOS/third-party keyboard bridge with OS modifier ribbon and above-keyboard mini trackpad",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 3888913,
+          "size": 3877002,
           "minOSVersion": "17.0"
         }
       ],
