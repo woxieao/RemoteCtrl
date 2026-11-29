@@ -2,59 +2,65 @@ import Foundation
 import Observation
 
 public enum InputDeckMode: String, Sendable {
-    case trackpad
-    case keyboard
+    /// Default on Duo folded C-deck: 1:1 6-row physical laptop keyboard + 100% full-width trackpad & L/R buttons.
+    case laptopDeck
+    /// 100% full-deck precision trackpad + physical L/R mouse buttons.
+    case fullTrackpad
+    /// On-demand native iOS / third-party (Sogou/Apple) keyboard with UIKit inputAccessoryView.
+    case systemKeyboard
 }
 
-/// Single source of truth controlling full-screen trackpad mode vs native iOS keyboard + top mini-trackpad mode.
+/// Single source of truth controlling the lower input deck's three explicit modes.
 @MainActor
 @Observable
 public final class InputDeckController {
     public private(set) var mode: InputDeckMode
-    public var autoSwitchOnTextInput: Bool = true
+    private var lastHardwareMode: InputDeckMode = .laptopDeck
 
-    public init(initialMode: InputDeckMode = .trackpad) {
+    public init(initialMode: InputDeckMode = .laptopDeck) {
         self.mode = initialMode
+        if initialMode != .systemKeyboard {
+            self.lastHardwareMode = initialMode
+        }
     }
 
-    public var isNativeKeyboardActive: Bool {
-        mode == .keyboard
+    public var isSystemKeyboardActive: Bool {
+        mode == .systemKeyboard
     }
 
-    public func showTrackpad() {
-        guard mode != .trackpad else { return }
-        mode = .trackpad
+    public func setMode(_ next: InputDeckMode) {
+        guard mode != next else { return }
+        if next != .systemKeyboard {
+            lastHardwareMode = next
+        }
+        mode = next
         HapticFeedback.modeSwitch()
     }
 
-    public func showKeyboard() {
-        guard mode != .keyboard else { return }
-        mode = .keyboard
-        HapticFeedback.modeSwitch()
+    public func showLaptopDeck() {
+        setMode(.laptopDeck)
     }
 
-    public func toggleMode() {
-        if mode == .trackpad {
-            showKeyboard()
+    public func showFullTrackpad() {
+        setMode(.fullTrackpad)
+    }
+
+    public func showSystemKeyboard() {
+        setMode(.systemKeyboard)
+    }
+
+    public func toggleSystemKeyboard() {
+        if mode == .systemKeyboard {
+            setMode(lastHardwareMode)
         } else {
-            showTrackpad()
+            setMode(.systemKeyboard)
         }
     }
 
-    /// Syncs state when the user dismisses the native iOS keyboard via the system dismiss button.
-    public func handleNativeKeyboardDismissed() {
-        if mode == .keyboard {
-            mode = .trackpad
-        }
-    }
-
-    /// Automatically summons the user's native iOS/Sogou keyboard when clicking an I-Beam text input box.
-    public func handleShortLeftClick(pointerKind: DetectedPointerKind) {
-        guard autoSwitchOnTextInput else { return }
-        if pointerKind == .textIBeam && mode == .trackpad {
-            mode = .keyboard
-            HapticFeedback.modeSwitch()
-            DiagnosticLog.shared.log(.info, category: "Deck", "检测到 I-Beam 输入框点击 -> 自动唤起原生键盘")
+    /// Syncs state when the user dismisses the native iOS keyboard via system button or accessory ribbon.
+    public func handleSystemKeyboardDismissed() {
+        if mode == .systemKeyboard {
+            mode = lastHardwareMode
         }
     }
 }

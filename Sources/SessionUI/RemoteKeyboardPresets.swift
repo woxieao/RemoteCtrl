@@ -6,12 +6,18 @@ public enum RemoteKeyboardPresets {
     public static let escape = RemoteKeyDescriptor(label: "Esc", rdpScancode: 0x01, x11KeySym: 0xFF1B, ansiSequence: "\u{1B}")
     public static let tab = RemoteKeyDescriptor(label: "Tab", rdpScancode: 0x0F, x11KeySym: 0xFF09, ansiSequence: "\t", isFocusJumpKey: true)
     public static let capsLock = RemoteKeyDescriptor(label: "Caps", rdpScancode: 0x3A, x11KeySym: 0xFFE5)
-    public static let leftCtrl = RemoteKeyDescriptor(label: "Ctrl", rdpScancode: 0x1D, x11KeySym: 0xFFE3, isModifier: true)
-    public static let leftAlt = RemoteKeyDescriptor(label: "Alt", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
-    public static let leftOption = RemoteKeyDescriptor(id: "opt", label: "⌥", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
-    public static let leftShift = RemoteKeyDescriptor(label: "Shift", rdpScancode: 0x2A, x11KeySym: 0xFFE1, isModifier: true)
-    public static let leftWin = RemoteKeyDescriptor(label: "Win", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
-    public static let leftCmd = RemoteKeyDescriptor(id: "cmd", label: "⌘", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true, isFocusJumpKey: true)
+
+    public static let leftCtrl = RemoteKeyDescriptor(id: "lctrl", label: "Ctrl", rdpScancode: 0x1D, x11KeySym: 0xFFE3, isModifier: true)
+    public static let rightCtrl = RemoteKeyDescriptor(id: "rctrl", label: "Ctrl", rdpScancode: 0x1D, rdpExtended: true, x11KeySym: 0xFFE4, isModifier: true)
+    public static let leftAlt = RemoteKeyDescriptor(id: "lalt", label: "Alt", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
+    public static let rightAlt = RemoteKeyDescriptor(id: "ralt", label: "Alt", rdpScancode: 0x38, rdpExtended: true, x11KeySym: 0xFFEA, isModifier: true)
+    public static let leftOption = RemoteKeyDescriptor(id: "lopt", label: "⌥", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
+    public static let rightOption = RemoteKeyDescriptor(id: "ropt", label: "⌥", rdpScancode: 0x38, rdpExtended: true, x11KeySym: 0xFFEA, isModifier: true)
+    public static let leftShift = RemoteKeyDescriptor(id: "lshift", label: "Shift", rdpScancode: 0x2A, x11KeySym: 0xFFE1, isModifier: true)
+    public static let rightShift = RemoteKeyDescriptor(id: "rshift", label: "Shift", rdpScancode: 0x36, x11KeySym: 0xFFE2, isModifier: true)
+    public static let leftWin = RemoteKeyDescriptor(id: "lwin", label: "Win", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
+    public static let leftCmd = RemoteKeyDescriptor(id: "lcmd", label: "⌘", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true, isFocusJumpKey: true)
+    public static let rightCmd = RemoteKeyDescriptor(id: "rcmd", label: "⌘", rdpScancode: 0x5C, rdpExtended: true, x11KeySym: 0xFFE8, isModifier: true, isFocusJumpKey: true)
     public static let superKey = RemoteKeyDescriptor(id: "super", label: "Super", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
 
     public static let space = RemoteKeyDescriptor(label: "Space", rdpScancode: 0x39, x11KeySym: 0x0020, ansiSequence: " ")
@@ -43,6 +49,19 @@ public enum RemoteKeyboardPresets {
         RemoteKeyDescriptor(label: "F11", rdpScancode: 0x57, x11KeySym: 0xFFC8, ansiSequence: "\u{1B}[23~"),
         RemoteKeyDescriptor(label: "F12", rdpScancode: 0x58, x11KeySym: 0xFFC9, ansiSequence: "\u{1B}[24~")
     ]
+
+    public static func physicalKey(forASCII char: Character) -> RemoteKeyDescriptor {
+        let lower = char.lowercased().first ?? char
+        let sc = rdpScancode(forASCII: lower) ?? 0
+        let keySym = lower.unicodeScalars.first.map { UInt32($0.value) } ?? 0
+        return RemoteKeyDescriptor(
+            id: "phys-\(lower)",
+            label: String(char),
+            rdpScancode: sc,
+            x11KeySym: keySym,
+            ansiSequence: String(lower)
+        )
+    }
 
     public static func rdpScancode(forASCII char: Character) -> UInt16? {
         switch char.lowercased() {

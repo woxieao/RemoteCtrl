@@ -15,8 +15,6 @@ public final class PointerController {
 
     public var desktopSize: CGSize = CGSize(width: 1920, height: 1200)
 
-    /// Invoked whenever a clean short left-click occurs (used by InputDeckController for auto-keyboard).
-    public var onShortLeftClick: (@MainActor (CGPoint) -> Void)?
     /// Invoked whenever remote cursor coordinate updates (keeps renderer & focus tracker in sync).
     public var onPositionUpdated: (@MainActor (CGPoint) -> Void)?
 
@@ -180,18 +178,13 @@ public final class PointerController {
     }
 
     public func releaseButton(_ button: MouseButton, emitShortClickIfStationary: Bool) {
+        _ = emitShortClickIfStationary
         switch button {
         case .left:
             guard isLeftButtonHeld else { return }
             isLeftButtonHeld = false
             sendButton(.left, isDown: false)
             HapticFeedback.mouseUp()
-            if emitShortClickIfStationary {
-                let travel = hypot(remotePosition.x - leftPressOrigin.x, remotePosition.y - leftPressOrigin.y)
-                if travel <= 12 {
-                    onShortLeftClick?(remotePosition)
-                }
-            }
         case .right:
             guard isRightButtonHeld else { return }
             isRightButtonHeld = false
@@ -206,7 +199,6 @@ public final class PointerController {
             HapticFeedback.leftClick()
             sendButton(.left, isDown: true)
             sendButton(.left, isDown: false)
-            onShortLeftClick?(remotePosition)
         case .right:
             HapticFeedback.rightClick()
             sendButton(.right, isDown: true)

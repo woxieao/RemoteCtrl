@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// Invisible native UIKit text-input bridge that summons the user's active iOS system or third-party
-/// keyboard (e.g. Sogou, WeChat Input, Apple Pinyin/English) while preserving their local dictionary
-/// and candidate bar 100% intact.
+/// Native UIKit text-input bridge summoning the user's iOS system or third-party keyboard
+/// (Sogou, WeChat Input, Apple Pinyin/Voice) with a genuine UIKit `inputAccessoryView` physically
+/// docked to the exact top edge of whatever keyboard is displayed — zero overlap/occlusion possible.
 public struct NativeKeyboardHost: UIViewRepresentable {
     public let isActive: Bool
     public let keyboard: KeyboardController
@@ -29,7 +29,6 @@ public struct NativeKeyboardHost: UIViewRepresentable {
         field.textColor = .clear
         field.tintColor = .clear
         field.keyboardAppearance = .dark
-        // Keep `.default` autocorrection so iOS / Sogou candidate bar & user dictionary stay fully active.
         field.autocorrectionType = .default
         field.spellCheckingType = .no
         field.autocapitalizationType = .none
@@ -42,12 +41,18 @@ public struct NativeKeyboardHost: UIViewRepresentable {
             context.coordinator.parent.keyboard.sendBackspace()
         }
         field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+
+        // Attach genuine UIKit inputAccessoryView so Apple / Sogou keyboards can never cover our bar
+        let accessoryView = context.coordinator.makeAccessoryView()
+        field.inputAccessoryView = accessoryView
         return field
     }
 
     public func updateUIView(_ uiView: NativeRemoteInputField, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
+        coordinator.updateAccessoryRoot()
+
         if isActive && !uiView.isFirstResponder {
             Task { @MainActor in
                 if coordinator.parent.isActive && !uiView.isFirstResponder {
@@ -66,9 +71,28 @@ public struct NativeKeyboardHost: UIViewRepresentable {
     @MainActor
     public final class Coordinator: NSObject, UITextFieldDelegate {
         var parent: NativeKeyboardHost
+        private var accessoryHost: UIHostingController<OSKeyboardAccessoryRibbon>?
 
         init(parent: NativeKeyboardHost) {
             self.parent = parent
+        }
+
+        func makeAccessoryView() -> UIView {
+            let root = OSKeyboardAccessoryRibbon(keyboard: parent.keyboard) { [weak self] in
+                self?.parent.onDismissedBySystem()
+            }
+            let host = UIHostingController(rootView: root)
+            host.view.backgroundColor = UIColor(red: 0.095, green: 0.10, blue: 0.12, alpha: 1.0)
+            host.view.frame = CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 44)
+            host.view.autoresizingMask = [.flexibleWidth]
+            self.accessoryHost = host
+            return host.view
+        }
+
+        func updateAccessoryRoot() {
+            accessoryHost?.rootView = OSKeyboardAccessoryRibbon(keyboard: parent.keyboard) { [weak self] in
+                self?.parent.onDismissedBySystem()
+            }
         }
 
         public func textFieldDidEndEditing(_ textField: UITextField) {
@@ -83,7 +107,6 @@ public struct NativeKeyboardHost: UIViewRepresentable {
         }
 
         @objc func textDidChange(_ textField: UITextField) {
-            // Do not flush while user is still composing Pinyin / selecting candidates in Sogou or Apple IME.
             guard textField.markedTextRange == nil else { return }
             guard let text = textField.text, !text.isEmpty else { return }
             parent.keyboard.commitNativeText(text)
@@ -104,7 +127,7 @@ public final class NativeRemoteInputField: UITextField {
     }
 }
 
-// MARK: - Sleek OS Modifier & Quick-Action Ribbon Hugging the Native Keyboard
+// MARK: - Native UIKit InputAccessory Ribbon Physically Glued Above iOS / Sogou Keyboard
 
 public struct OSKeyboardAccessoryRibbon: View {
     public let keyboard: KeyboardController
@@ -145,17 +168,22 @@ public struct OSKeyboardAccessoryRibbon: View {
             }
 
             Button(action: onDismissKeyboard) {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(width: 38, height: 32)
-                    .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                HStack(spacing: 4) {
+                    Image(systemName: "keyboard.chevron.compact.down")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text("切回")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(Color.accentColor.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("收起键盘回到触控板")
+            .accessibilityLabel("收起系统输入法")
         }
         .padding(.horizontal, 8)
-        .frame(height: 40)
+        .frame(height: 44)
         .background(Color(red: 0.095, green: 0.10, blue: 0.12))
         .overlay(alignment: .top) {
             Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.5)
@@ -222,10 +250,10 @@ public struct OSKeyboardAccessoryRibbon: View {
                 Text(action.title)
                     .font(.system(size: 11, weight: .medium))
             }
-            .foregroundStyle(.white.opacity(0.85))
+            .foregroundStyle(.white.opacity(0.88))
             .padding(.horizontal, 9)
             .frame(height: 32)
-            .background(Color.accentColor.opacity(0.20), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
         .buttonStyle(.plain)
     }

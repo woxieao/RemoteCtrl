@@ -15,60 +15,162 @@ public enum ModifierLatchState: Sendable {
 }
 
 public enum KeyCapRole: Sendable {
+    case character
     case modifier
     case action
     case navigation
     case symbol
     case fnToggle
+    case capsLock
 }
 
 public struct KeyCap: Identifiable, Sendable {
     public let id: String
     public let label: String
+    public let shiftLabel: String?
     public let symbolName: String?
+    public let widthWeight: CGFloat
     public let role: KeyCapRole
     public let descriptor: RemoteKeyDescriptor?
+    public let fnDescriptor: RemoteKeyDescriptor?
+    public let fnLabel: String?
     public let text: String?
+    public let repeatable: Bool
 
     public init(
         id: String? = nil,
         label: String,
+        shiftLabel: String? = nil,
         symbolName: String? = nil,
+        widthWeight: CGFloat = 1.0,
         role: KeyCapRole,
         descriptor: RemoteKeyDescriptor? = nil,
-        text: String? = nil
+        fnDescriptor: RemoteKeyDescriptor? = nil,
+        fnLabel: String? = nil,
+        text: String? = nil,
+        repeatable: Bool = false
     ) {
-        self.id = id ?? "\(role)-\(label)-\(symbolName ?? "")"
+        self.id = id ?? "\(role)-\(label)-\(symbolName ?? "")-\(widthWeight)"
         self.label = label
+        self.shiftLabel = shiftLabel
         self.symbolName = symbolName
+        self.widthWeight = widthWeight
         self.role = role
         self.descriptor = descriptor
+        self.fnDescriptor = fnDescriptor
+        self.fnLabel = fnLabel
         self.text = text
+        self.repeatable = repeatable
+    }
+
+    public var isTactileSpecial: Bool {
+        switch role {
+        case .modifier, .action, .fnToggle, .capsLock:
+            return true
+        case .character, .navigation, .symbol:
+            return false
+        }
+    }
+
+    public static func character(
+        _ char: Character,
+        label: String? = nil,
+        shiftLabel: String? = nil,
+        widthWeight: CGFloat = 1.0
+    ) -> KeyCap {
+        let primary = label ?? String(char).uppercased()
+        return KeyCap(
+            id: "char-\(char)",
+            label: primary,
+            shiftLabel: shiftLabel,
+            widthWeight: widthWeight,
+            role: .character,
+            descriptor: RemoteKeyboardPresets.physicalKey(forASCII: char),
+            text: String(char),
+            repeatable: true
+        )
     }
 
     public static func modifier(
+        id: String? = nil,
         label: String,
         symbolName: String? = nil,
+        widthWeight: CGFloat = 1.0,
         descriptor: RemoteKeyDescriptor
     ) -> KeyCap {
-        KeyCap(label: label, symbolName: symbolName, role: .modifier, descriptor: descriptor)
+        KeyCap(
+            id: id ?? "mod-\(descriptor.id)",
+            label: label,
+            symbolName: symbolName,
+            widthWeight: widthWeight,
+            role: .modifier,
+            descriptor: descriptor,
+            repeatable: false
+        )
     }
 
     public static func special(
+        id: String? = nil,
         label: String,
         symbolName: String? = nil,
+        widthWeight: CGFloat = 1.0,
         descriptor: RemoteKeyDescriptor,
-        role: KeyCapRole = .action
+        fnDescriptor: RemoteKeyDescriptor? = nil,
+        fnLabel: String? = nil,
+        role: KeyCapRole = .action,
+        repeatable: Bool = false
     ) -> KeyCap {
-        KeyCap(label: label, symbolName: symbolName, role: role, descriptor: descriptor)
+        KeyCap(
+            id: id ?? "spec-\(descriptor.id)-\(label)",
+            label: label,
+            symbolName: symbolName,
+            widthWeight: widthWeight,
+            role: role,
+            descriptor: descriptor,
+            fnDescriptor: fnDescriptor,
+            fnLabel: fnLabel,
+            repeatable: repeatable
+        )
     }
 
     public static func symbol(_ text: String) -> KeyCap {
-        KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text)
+        KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text, repeatable: true)
     }
 }
 
-/// High-frequency OS shortcut rendered alongside modifier keys above the native iOS keyboard.
+/// Supports standard single keycaps and genuine laptop half-height stacked arrow keys (↑ / ↓).
+public enum KeyboardRowItem: Identifiable, Sendable {
+    case single(KeyCap)
+    case stacked(top: KeyCap, bottom: KeyCap, widthWeight: CGFloat)
+
+    public var id: String {
+        switch self {
+        case let .single(cap): cap.id
+        case let .stacked(top, bottom, _): "stack-\(top.id)-\(bottom.id)"
+        }
+    }
+
+    public var widthWeight: CGFloat {
+        switch self {
+        case let .single(cap): cap.widthWeight
+        case let .stacked(_, _, w): w
+        }
+    }
+}
+
+public struct KeyboardRow: Identifiable, Sendable {
+    public let id: String
+    public let heightWeight: CGFloat
+    public let items: [KeyboardRowItem]
+
+    public init(id: String, heightWeight: CGFloat = 1.0, items: [KeyboardRowItem]) {
+        self.id = id
+        self.heightWeight = heightWeight
+        self.items = items
+    }
+}
+
+/// High-frequency OS shortcut rendered in the native iOS keyboard's inputAccessoryView.
 public struct KeyboardQuickAction: Identifiable, Sendable {
     public let id: String
     public let title: String

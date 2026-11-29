@@ -4,8 +4,8 @@ import Observation
 import UIKit
 
 /// Single coordination root for an active remote session.
-/// Owns connection lifecycle, automatic reconnection, exact viewport-matched resolution sizing,
-/// network monitoring, event routing, and input controllers.
+/// Owns connection lifecycle, automatic reconnection, DPI-locked viewport sizing,
+/// Dynamic Island Live Activity, network monitoring, event routing, and input controllers.
 @MainActor
 @Observable
 public final class RemoteSessionController {
@@ -33,6 +33,7 @@ public final class RemoteSessionController {
     public private(set) var transportSummary: String = "连接中"
 
     private let netWatcher = NetworkPathWatcher()
+    private let liveActivity = SessionLiveActivityManager()
     private var activeEndpointIndex: Int = 0
     private var userInitiatedDisconnect: Bool = false
     private var hasEverConnected: Bool = false
@@ -40,6 +41,7 @@ public final class RemoteSessionController {
     private var lastViewportSize: CGSize = .zero
     private var lastDisplayScale: CGFloat = 2.0
     private var lastRequestedRemoteSize: CGSize = .zero
+    private var lockedScaleFactor: UInt32?
     private var resizeDebounceTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
 
@@ -51,9 +53,7 @@ public final class RemoteSessionController {
         self.credentials = credentials
         self.activeEngine = RemoteEngineFactory.makeEngine(for: profile.protocolKind)
         self.keyboard = KeyboardController(os: profile.effectiveKeyboardOS)
-        self.deck = InputDeckController(
-            initialMode: profile.protocolKind.category == .terminalShell ? .keyboard : .trackpad
-        )
+        self.deck = InputDeckController(initialMode: .laptopDeck)
 
         wireSubcontrollers()
     }
@@ -76,15 +76,10 @@ public final class RemoteSessionController {
             self?.focusEngine.recordPointerMove(point)
         }
 
-        pointer.onShortLeftClick = { [weak self] _ in
-            guard let self else { return }
-            self.deck.handleShortLeftClick(pointerKind: self.focusEngine.pointerKind)
-        }
-
         HapticFeedback.prepareAll()
     }
 
-    // MARK: - Viewport Sizing (Exact Full-Screen Aspect Match)
+    // MARK: - Viewport Sizing (DPI-Locked Full-Fill Aspect Match)
 
     public func updateViewportSize(_ size: CGSize, displayScale: CGFloat) {
         guard size.width > 40, size.height > 40 else { return }
@@ -104,17 +99,16 @@ public final class RemoteSessionController {
     }
 
     /// Computes an even-dimension desktop resolution matching the exact aspect ratio of the visible viewport
-    /// so the remote desktop fills 100% of the screen edge-to-edge with zero black bars.
+    /// while locking `scaleFactor` for the lifetime of the session so folding/unfolding never triggers slow DPI rebuilds.
     private func computeMatchedResolution(for viewportSize: CGSize, displayScale: CGFloat) -> (width: UInt32, height: UInt32, scaleFactor: UInt32) {
         guard viewportSize.width > 40, viewportSize.height > 40 else {
-            return (profile.desktopWidth, profile.desktopHeight, 150)
+            return (profile.desktopWidth, profile.desktopHeight, lockedScaleFactor ?? 150)
         }
 
         let effScale = min(displayScale, 2.0)
         var rawW = viewportSize.width * effScale
         var rawH = viewportSize.height * effScale
 
-        // Cap long edge to keep AVC444 crisp & fluid without excess bandwidth/memory
         let maxLongEdge: CGFloat = 2200
         let minLongEdge: CGFloat = 1280
         let longEdge = max(rawW, rawH)
@@ -130,18 +124,34 @@ public final class RemoteSessionController {
 
         let w = UInt32(max(640, min(3840, (Int(rawW.rounded()) / 2) * 2)))
         let h = UInt32(max(480, min(2400, (Int(rawH.rounded()) / 2) * 2)))
-        // Use 150% DPI scaling on phone-sized viewports so Windows UI text stays comfortable to read & click
-        let scaleFactor: UInt32 = min(viewportSize.width, viewportSize.height) < 520 ? 150 : 125
-        return (w, h, scaleFactor)
+
+        let scale: UInt32
+        if let locked = lockedScaleFactor {
+            scale = locked
+        } else {
+            // Lock DPI once per session: 150% on iPhone / Duo, 125% on full-size iPads
+            let initial: UInt32 = min(viewportSize.width, viewportSize.height) < 760 ? 150 : 125
+            lockedScaleFactor = initial
+            scale = initial
+        }
+        return (w, h, scale)
     }
 
-    // MARK: - Lifecycle & Auto-Reconnect
+    // MARK: - Lifecycle, Live Activity & Auto-Reconnect
 
     public func startSessionLoop() async {
         UIApplication.shared.isIdleTimerDisabled = true
         userInitiatedDisconnect = false
 
-        // Give SwiftUI 120ms for GeometryReader to report exact viewport size before first connect
+        liveActivity.start(
+            hostName: profile.name,
+            address: profile.primaryEndpoint?.displayAddress ?? profile.address,
+            protocolTag: profile.protocolKind.shortTag,
+            isConnected: false,
+            statusText: "正在连接...",
+            transportLabel: profile.protocolKind.shortTag
+        )
+
         if !hasStartedInitialConnect {
             try? await Task.sleep(for: .milliseconds(120))
             if !hasStartedInitialConnect {
@@ -174,7 +184,15 @@ public final class RemoteSessionController {
         }
     }
 
+    public func handleScenePhaseBackground() {
+        guard !userInitiatedDisconnect else { return }
+        keyboard.releaseAllKeys()
+        pointer.releaseAllButtons()
+        liveActivity.beginBackgroundGracePeriod()
+    }
+
     public func handleScenePhaseActive() {
+        liveActivity.endBackgroundGracePeriod()
         guard !userInitiatedDisconnect, !isConnected, hasStartedInitialConnect else { return }
         DiagnosticLog.shared.log(.info, category: "Session", "回到前台检测到断线 -> 立即自动重连")
         reconnectNow()
@@ -196,9 +214,10 @@ public final class RemoteSessionController {
         resizeDebounceTask?.cancel()
         resizeDebounceTask = nil
         pointer.releaseAllButtons()
-        keyboard.releaseAllModifiers()
+        keyboard.releaseAllKeys()
         posture.stopObservers()
         netWatcher.stop()
+        liveActivity.end()
         activeEngine.base.disconnect()
         UIApplication.shared.isIdleTimerDisabled = false
     }
@@ -213,9 +232,11 @@ public final class RemoteSessionController {
               case let .graphical(graphEngine) = activeEngine,
               graphEngine.capabilities.contains(.dynamicResize) else { return }
 
+        // Wait slightly longer when folding so hinge reservedRegions settle into a single clean Resize
+        let settleDelayMs = posture.layoutProfile.isConsoleDocked ? 280 : 180
         resizeDebounceTask?.cancel()
         resizeDebounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
+            try? await Task.sleep(for: .milliseconds(settleDelayMs))
             guard !Task.isCancelled, isConnected else { return }
             let target = computeMatchedResolution(for: size, displayScale: displayScale)
             let targetCG = CGSize(width: CGFloat(target.width), height: CGFloat(target.height))
@@ -249,7 +270,12 @@ public final class RemoteSessionController {
         DiagnosticLog.shared.log(
             .info,
             category: profile.protocolKind.shortTag,
-            "尝试连接[\(index)]: \(target.displayAddress) (\(matched.width)x\(matched.height))"
+            "尝试连接[\(index)]: \(target.displayAddress) (\(matched.width)x\(matched.height) @\(matched.scaleFactor)%)"
+        )
+        liveActivity.update(
+            isConnected: false,
+            statusText: reconnectAttempt > 0 ? "重连中 (\(reconnectAttempt)/\(maxAutoReconnectAttempts))" : "正在连接...",
+            transportLabel: profile.protocolKind.shortTag
         )
         activeEngine.base.connect(profile: effectiveProfile, endpoint: target, credentials: credentials)
     }
@@ -267,8 +293,8 @@ public final class RemoteSessionController {
             updateDesktopSize(width: width, height: height)
             camera.resetOverview()
             DiagnosticLog.shared.log(.info, category: profile.protocolKind.shortTag, "已连接 \(width)x\(height) (\(transport))")
+            liveActivity.update(isConnected: true, statusText: "已连接", transportLabel: transport)
 
-            // If viewport geometry changed while handshake was in flight, sync resolution immediately
             if lastViewportSize.width > 40 {
                 scheduleDisplayResize(for: lastViewportSize, displayScale: lastDisplayScale)
             }
@@ -314,6 +340,7 @@ public final class RemoteSessionController {
             reconnectTask?.cancel()
             transportSummary = "SSH · \(banner)"
             DiagnosticLog.shared.log(.info, category: "SSH", "已连接: \(banner)")
+            liveActivity.update(isConnected: true, statusText: "已连接", transportLabel: "SSH")
 
         case let .disconnected(error):
             handleDisconnect(error)
@@ -333,6 +360,7 @@ public final class RemoteSessionController {
         let wasConnected = isConnected
         isConnected = false
         pointer.releaseAllButtons()
+        keyboard.releaseAllKeys()
 
         guard !userInitiatedDisconnect else {
             statusMessage = "已断开连接"
@@ -341,8 +369,8 @@ public final class RemoteSessionController {
 
         let reason = error ?? "远程连接中断"
         DiagnosticLog.shared.log(.error, category: profile.protocolKind.shortTag, "连接断开(wasConnected=\(wasConnected)): \(reason)")
+        liveActivity.update(isConnected: false, statusText: "已断开，准备重连", transportLabel: transportSummary)
 
-        // Try fallback address first if configured
         let nextIndex = activeEndpointIndex + 1
         if nextIndex < profile.candidateEndpoints.count {
             activeEndpointIndex = nextIndex
@@ -350,14 +378,13 @@ public final class RemoteSessionController {
             return
         }
 
-        // Do not auto-retry authentication failures (avoids Windows account lockout)
         if isAuthenticationFailure(reason) {
             isReconnecting = false
             statusMessage = reason
+            liveActivity.update(isConnected: false, statusText: "验证失败", transportLabel: transportSummary)
             return
         }
 
-        // Auto-reconnect on unexpected mid-session drop or transient network hiccup
         if hasEverConnected || wasConnected || reconnectAttempt < maxAutoReconnectAttempts {
             scheduleAutoReconnect(lastError: reason)
         } else {
@@ -371,6 +398,7 @@ public final class RemoteSessionController {
         guard reconnectAttempt < maxAutoReconnectAttempts else {
             isReconnecting = false
             statusMessage = "已尝试重连 \(maxAutoReconnectAttempts) 次失败：\n\(lastError)"
+            liveActivity.update(isConnected: false, statusText: "重连失败", transportLabel: transportSummary)
             return
         }
 

@@ -1,8 +1,10 @@
 import Foundation
 import Observation
 
-/// Manages active OS keyboard mapping, sticky modifier latches (for combining with native iOS/Sogou input),
-/// and dispatch to the active `RemoteSessionEngine`.
+/// Manages both:
+/// 1. Pure physical multi-touch laptop keyboard (`physicalKeyDown` / `physicalKeyUp` -> hardware RDP scancodes
+///    that directly drive remote Windows Microsoft Pinyin / Sogou IME).
+/// 2. Optional native iOS / third-party keyboard input + `inputAccessoryView` sticky modifier latches.
 @MainActor
 @Observable
 public final class KeyboardController {
@@ -10,8 +12,15 @@ public final class KeyboardController {
     public private(set) var layout: BaseKeyboardLayout
     public var activeLayer: KeyboardLayer = .primary
     public private(set) var modifierStates: [RemoteKeyDescriptor: ModifierLatchState] = [:]
+    public private(set) var hapticMode: KeyboardHapticMode = KeyboardHapticMode.loadSaved()
+
+    /// Physical laptop keyboard runtime state.
+    public private(set) var isFnHeld: Bool = false
+    public private(set) var capsLockIndicator: Bool = false
 
     private var engine: ActiveSessionEngine?
+    private var activePhysicalDescriptors: [String: RemoteKeyDescriptor] = [:]
+    private var activePhysicalModifiers: Set<RemoteKeyDescriptor> = []
 
     public init(os: RemoteKeyboardOS) {
         self.activeOS = os
@@ -19,22 +28,133 @@ public final class KeyboardController {
     }
 
     public func attach(engine: ActiveSessionEngine?) {
-        releaseAllModifiers()
+        releaseAllKeys()
         self.engine = engine
     }
 
     public func setOS(_ os: RemoteKeyboardOS) {
         guard activeOS != os else { return }
-        releaseAllModifiers()
+        releaseAllKeys()
         activeOS = os
         layout = KeyboardLayoutFactory.make(for: os)
         activeLayer = .primary
         HapticFeedback.modeSwitch()
     }
 
+    public func setHapticMode(_ mode: KeyboardHapticMode) {
+        guard hapticMode != mode else { return }
+        hapticMode = mode
+        mode.save()
+        HapticFeedback.laptopKeyDown(isSpecial: true, mode: mode)
+    }
+
     public func latchState(for descriptor: RemoteKeyDescriptor) -> ModifierLatchState {
         modifierStates[descriptor] ?? .off
     }
+
+    // MARK: - Pure Physical Multi-Touch Laptop Keyboard (Hardware DOWN / UP)
+
+    public func physicalKeyDown(_ keyCap: KeyCap) {
+        HapticFeedback.laptopKeyDown(isSpecial: keyCap.isTactileSpecial, mode: hapticMode)
+
+        if keyCap.role == .fnToggle {
+            isFnHeld = true
+            return
+        }
+
+        if keyCap.role == .capsLock {
+            capsLockIndicator.toggle()
+        }
+
+        guard let desc = resolvedPhysicalDescriptor(for: keyCap) else { return }
+        activePhysicalDescriptors[keyCap.id] = desc
+        if desc.isModifier {
+            activePhysicalModifiers.insert(desc)
+        }
+
+        switch engine {
+        case let .graphical(graph):
+            graph.sendKey(desc, isDown: true)
+        case let .terminal(term):
+            if !desc.isModifier {
+                sendTerminalPhysicalKey(keyCap, descriptor: desc, terminal: term)
+            }
+        case nil:
+            break
+        }
+    }
+
+    public func physicalKeyRepeat(_ keyCap: KeyCap) {
+        guard keyCap.repeatable, let desc = activePhysicalDescriptors[keyCap.id] ?? resolvedPhysicalDescriptor(for: keyCap) else {
+            return
+        }
+        switch engine {
+        case let .graphical(graph):
+            // Hardware key repeat sends repeated make (down) events while physically held
+            graph.sendKey(desc, isDown: true)
+        case let .terminal(term):
+            sendTerminalPhysicalKey(keyCap, descriptor: desc, terminal: term)
+        case nil:
+            break
+        }
+    }
+
+    public func physicalKeyUp(_ keyCap: KeyCap) {
+        if keyCap.role == .fnToggle {
+            isFnHeld = false
+            return
+        }
+
+        let desc = activePhysicalDescriptors.removeValue(forKey: keyCap.id) ?? resolvedPhysicalDescriptor(for: keyCap)
+        guard let desc else { return }
+        if desc.isModifier {
+            activePhysicalModifiers.remove(desc)
+        }
+
+        if case let .graphical(graph) = engine {
+            graph.sendKey(desc, isDown: false)
+        }
+    }
+
+    private func resolvedPhysicalDescriptor(for keyCap: KeyCap) -> RemoteKeyDescriptor? {
+        if isFnHeld, let fnDesc = keyCap.fnDescriptor {
+            return fnDesc
+        }
+        return keyCap.descriptor
+    }
+
+    private func sendTerminalPhysicalKey(_ keyCap: KeyCap, descriptor: RemoteKeyDescriptor, terminal: any TerminalSessionEngine) {
+        let ctrlHeld = activePhysicalModifiers.contains(RemoteKeyboardPresets.leftCtrl)
+            || activePhysicalModifiers.contains(RemoteKeyboardPresets.rightCtrl)
+        let altHeld = activePhysicalModifiers.contains(RemoteKeyboardPresets.leftAlt)
+            || activePhysicalModifiers.contains(RemoteKeyboardPresets.rightAlt)
+            || activePhysicalModifiers.contains(RemoteKeyboardPresets.leftOption)
+            || activePhysicalModifiers.contains(RemoteKeyboardPresets.rightOption)
+        let shiftHeld = activePhysicalModifiers.contains(RemoteKeyboardPresets.leftShift)
+            || activePhysicalModifiers.contains(RemoteKeyboardPresets.rightShift)
+
+        if keyCap.role == .character, let base = keyCap.text?.first {
+            if ctrlHeld, let scalar = base.lowercased().unicodeScalars.first,
+               scalar.value >= 0x61 && scalar.value <= 0x7A {
+                terminal.sendRawData(Data([UInt8(scalar.value - 0x60)]))
+                return
+            }
+            let output: String
+            if shiftHeld, let shifted = keyCap.shiftLabel {
+                output = shifted
+            } else if shiftHeld != capsLockIndicator, base.isLetter {
+                output = base.uppercased()
+            } else {
+                output = String(base)
+            }
+            terminal.sendText(altHeld ? "\u{1B}\(output)" : output)
+            return
+        }
+
+        terminal.sendKey(descriptor, modifiers: activePhysicalModifiers)
+    }
+
+    // MARK: - Native iOS Keyboard Accessory Bar & Text Commit
 
     public func pressKeyCap(_ keyCap: KeyCap) {
         HapticFeedback.keyTap()
@@ -48,19 +168,17 @@ public final class KeyboardController {
             guard let desc = keyCap.descriptor else { return }
             handleModifierTap(desc)
 
-        case .symbol:
+        case .symbol, .character:
             guard let text = keyCap.text else { return }
             commitNativeText(text)
 
-        case .action, .navigation:
+        case .action, .navigation, .capsLock:
             guard let desc = keyCap.descriptor else { return }
             sendSingleKey(desc, activeModifiers: activeAllModifiers())
             releaseOneShotModifiers()
         }
     }
 
-    /// Commits text typed on the native iOS / third-party (Sogou/Apple) keyboard.
-    /// When a sticky modifier like Ctrl / Win / Cmd / Alt is latched, single ASCII chars become true OS shortcuts.
     public func commitNativeText(_ text: String) {
         guard !text.isEmpty else { return }
         let nonShiftMods = activeNonShiftModifiers()
@@ -103,7 +221,19 @@ public final class KeyboardController {
         modifierStates.removeAll()
     }
 
-    // MARK: - Sticky Modifier State Machine
+    public func releaseAllKeys() {
+        if case let .graphical(graph) = engine {
+            for desc in activePhysicalDescriptors.values {
+                graph.sendKey(desc, isDown: false)
+            }
+        }
+        activePhysicalDescriptors.removeAll()
+        activePhysicalModifiers.removeAll()
+        isFnHeld = false
+        modifierStates.removeAll()
+    }
+
+    // MARK: - Sticky Modifier State Machine (For iOS System Keyboard Accessory Bar Only)
 
     private func handleModifierTap(_ descriptor: RemoteKeyDescriptor) {
         let current = modifierStates[descriptor] ?? .off
@@ -111,7 +241,6 @@ public final class KeyboardController {
         case .off:
             modifierStates[descriptor] = .oneShot
         case .oneShot:
-            // Second tap on Win / Super fires a solo tap (opens Start Menu / launcher)
             if descriptor == RemoteKeyboardPresets.leftWin || descriptor == RemoteKeyboardPresets.superKey {
                 modifierStates.removeValue(forKey: descriptor)
                 sendSingleKey(descriptor, activeModifiers: [])

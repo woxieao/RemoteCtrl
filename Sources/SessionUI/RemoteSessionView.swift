@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Pure declarative layout container for an active remote session.
 /// - Edge-to-edge full-screen rendering with `.ignoresSafeArea(.all)` + `.ignoresSafeArea(.keyboard)`
-///   so summoning the native iOS/Sogou keyboard never shifts or squishes the upper desktop screen.
+///   so summoning the iOS/Sogou system keyboard never squishes the viewport or triggers remote display resize.
 /// - Game-grade `.defersSystemGestures(on: .all)` so accidental edge swipes require 2 swipes to leave the app.
 public struct RemoteSessionView: View {
     @Environment(\.displayScale) private var displayScale
@@ -20,12 +20,12 @@ public struct RemoteSessionView: View {
 
     public var body: some View {
         ZStack {
-            // Invisible single bridge summoning the user's native iOS / third-party (Sogou/Apple) keyboard
+            // Single UIKit bridge summoning iOS / Sogou keyboard with genuine inputAccessoryView glued to its top edge
             NativeKeyboardHost(
-                isActive: session.deck.isNativeKeyboardActive,
+                isActive: session.deck.isSystemKeyboardActive,
                 keyboard: session.keyboard,
                 onDismissedBySystem: {
-                    session.deck.handleNativeKeyboardDismissed()
+                    session.deck.handleSystemKeyboardDismissed()
                 }
             )
             .frame(width: 1, height: 1)
@@ -56,9 +56,6 @@ public struct RemoteSessionView: View {
                         divisions: regions.divisions,
                         occlusions: regions.occlusions
                     )
-                    if !session.isGraphical {
-                        session.deck.showKeyboard()
-                    }
                 }
                 .onChange(of: outerProxy.size) { _, newSize in
                     session.posture.updateGeometry(
@@ -92,8 +89,13 @@ public struct RemoteSessionView: View {
             session.focusEngine.setLaptopFoldedFocus(newProfile.isConsoleDocked)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
+            switch phase {
+            case .active:
                 session.handleScenePhaseActive()
+            case .background:
+                session.handleScenePhaseBackground()
+            default:
+                break
             }
         }
         .overlay(alignment: .top) {
@@ -122,25 +124,13 @@ public struct RemoteSessionView: View {
         }
     }
 
-    // MARK: - Single-Screen Full-Bleed Layout (iPhone / Flat M4 iPad / Unfolded Duo)
+    // MARK: - Single-Screen Full-Bleed Layout (Unfolded Duo / iPhone / Flat iPad)
 
     private func fullScreenLayout(safeInsets: EdgeInsets) -> some View {
-        let kbHeight = session.deck.isNativeKeyboardActive ? session.posture.keyboardHeight : 0
-
-        return ZStack {
-            VStack(spacing: 0) {
-                sessionViewportPane
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if session.deck.isNativeKeyboardActive {
-                    OSKeyboardAccessoryRibbon(keyboard: session.keyboard) {
-                        session.deck.showTrackpad()
-                    }
-                    Color.black
-                        .frame(height: max(0, kbHeight))
-                }
-            }
-            .animation(.easeOut(duration: 0.18), value: kbHeight)
+        ZStack {
+            // Viewport remains 100% full-bleed even when iOS system keyboard is active (zero remote resize churn)
+            sessionViewportPane
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             VStack {
                 minimalFloatingPill(safeInsets: safeInsets)
@@ -169,7 +159,7 @@ public struct RemoteSessionView: View {
             bottomHeight = max(180, totalH - topHeight - hingeGap)
         } else {
             let ratio = layout.consolePlacement == .nativeFoldSplit ? 0.50 : layout.bottomConsoleHeightRatio
-            bottomHeight = max(215, totalH * ratio)
+            bottomHeight = max(240, totalH * ratio)
             hingeGap = 0
             topHeight = max(120, totalH - bottomHeight)
         }
@@ -191,6 +181,7 @@ public struct RemoteSessionView: View {
             )
             .frame(maxWidth: .infinity)
             .frame(height: bottomHeight)
+            .clipped()
         }
         .background(Color.black)
     }
@@ -269,7 +260,7 @@ public struct RemoteSessionView: View {
         .padding(.horizontal, 24)
     }
 
-    // MARK: - Minimal Top Floating Pill (Keeps Windows Taskbar 100% Unobstructed)
+    // MARK: - Minimal Top Floating Pill
 
     private func minimalFloatingPill(safeInsets: EdgeInsets) -> some View {
         HStack(spacing: 8) {
@@ -292,30 +283,36 @@ public struct RemoteSessionView: View {
             }
 
             pillButton(
-                symbol: "keyboard",
-                active: session.deck.isNativeKeyboardActive,
-                label: "原生键盘"
+                symbol: "laptopcomputer",
+                active: false,
+                label: "笔记本键盘"
             ) {
-                session.deck.toggleMode()
+                session.deck.showLaptopDeck()
+                session.posture.toggleConsoleDrawer()
+            }
+
+            pillButton(
+                symbol: "globe",
+                active: session.deck.isSystemKeyboardActive,
+                label: "系统输入法"
+            ) {
+                session.deck.toggleSystemKeyboard()
             }
 
             Menu {
                 if session.isGraphical {
                     Button {
-                        session.posture.toggleConsoleDrawer()
-                    } label: {
-                        Label("分屏触控板模式", systemImage: "rectangle.split.1x2")
-                    }
-
-                    Toggle("点击输入框自动唤起键盘", isOn: Binding(
-                        get: { session.deck.autoSwitchOnTextInput },
-                        set: { session.deck.autoSwitchOnTextInput = $0 }
-                    ))
-
-                    Button {
                         session.resetViewportOverview()
                     } label: {
                         Label("还原 100% 画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
+                    }
+                }
+                Picker("键盘震动", selection: Binding(
+                    get: { session.keyboard.hapticMode },
+                    set: { session.keyboard.setHapticMode($0) }
+                )) {
+                    ForEach(KeyboardHapticMode.allCases) { mode in
+                        Text(mode.displayTitle).tag(mode)
                     }
                 }
                 Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {

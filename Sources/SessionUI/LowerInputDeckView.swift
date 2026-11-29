@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Less-is-More lower input deck powering iPhone Duo's second screen and docked consoles.
-/// - Default (Trackpad mode): Full-deck matte laptop trackpad + tactile physical L/R buttons.
-/// - Input (Native Keyboard mode): User's native iOS/Sogou keyboard occupies the bottom while the
-///   remaining space directly above it becomes a live Mini Trackpad + L/R click bar + OS Modifier Ribbon.
+/// Lower input deck powering iPhone Duo's bottom screen and docked consoles.
+/// - `.laptopDeck` (Default): 1:1 6-row physical laptop keyboard (top) + 100% full-width precision trackpad & L/R buttons (bottom).
+/// - `.fullTrackpad`: 100% full-deck matte precision trackpad + physical L/R mouse buttons.
+/// - `.systemKeyboard`: On-demand iOS / third-party (Sogou/Apple) keyboard with UIKit `inputAccessoryView` glued to its top edge.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
     public let allowCollapse: Bool
@@ -17,58 +17,74 @@ public struct LowerInputDeckView: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let kbHeight = session.deck.isNativeKeyboardActive ? session.posture.keyboardHeight : 0
+            let topBarHeight: CGFloat = 34
+            let availableHeight = max(120, proxy.size.height - topBarHeight)
 
             VStack(spacing: 0) {
                 minimalTopBar
-                    .padding(.horizontal, 10)
-                    .padding(.top, 6)
-                    .padding(.bottom, 6)
+                    .padding(.horizontal, 8)
+                    .frame(height: topBarHeight)
 
-                if !session.deck.isNativeKeyboardActive {
-                    // Default state: 100% full-deck precision trackpad + physical L/R mouse buttons
-                    HardwareTrackpadSurface(pointer: session.pointer, compact: false)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, 8)
-                } else {
-                    // Typing state: live mini trackpad above the native keyboard + OS modifier ribbon hugging the keyboard
-                    let remainingAboveKeyboard = max(0, proxy.size.height - 40 - 40 - kbHeight)
+                switch session.deck.mode {
+                case .laptopDeck:
+                    if session.isGraphical {
+                        let keyboardHeight = min(232, max(168, availableHeight * 0.56))
+                        VStack(spacing: 5) {
+                            HardwareLaptopKeyboardView(keyboard: session.keyboard)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: keyboardHeight)
 
-                    if session.isGraphical && remainingAboveKeyboard >= 64 {
-                        HardwareTrackpadSurface(pointer: session.pointer, compact: true)
-                            .padding(.horizontal, 10)
-                            .padding(.bottom, 6)
-                            .frame(maxHeight: .infinity)
+                            HardwareTrackpadSurface(pointer: session.pointer, compact: true)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .padding(.horizontal, 4)
+                                .padding(.bottom, 4)
+                        }
                     } else {
-                        Spacer(minLength: 0)
+                        HardwareLaptopKeyboardView(keyboard: session.keyboard)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .padding(.bottom, 4)
                     }
 
-                    OSKeyboardAccessoryRibbon(keyboard: session.keyboard) {
-                        session.deck.showTrackpad()
-                    }
+                case .fullTrackpad:
+                    HardwareTrackpadSurface(pointer: session.pointer, compact: false)
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
 
-                    // Reserve exact space occupied by the native iOS / Sogou keyboard overlay
-                    Color(red: 0.055, green: 0.06, blue: 0.075)
-                        .frame(height: max(0, kbHeight))
+                case .systemKeyboard:
+                    // Real iOS / Sogou keyboard + UIKit inputAccessoryView float cleanly above this canvas
+                    VStack {
+                        Spacer(minLength: 8)
+                        Button {
+                            session.deck.showLaptopDeck()
+                        } label: {
+                            Label("切回笔记本键鼠", systemImage: "keyboard")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Color.white.opacity(0.10), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        Spacer()
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(red: 0.055, green: 0.06, blue: 0.075))
-            .animation(.easeOut(duration: 0.18), value: session.deck.mode)
-            .animation(.easeOut(duration: 0.18), value: kbHeight)
         }
     }
 
-    // MARK: - Minimal Top Micro-Bar (Only 3 Focused Actions)
+    // MARK: - Minimal Top Control Bar
 
     private var minimalTopBar: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
+        HStack(spacing: 7) {
+            HStack(spacing: 5) {
                 Circle()
                     .fill(session.isConnected ? Color.green : Color.orange)
                     .frame(width: 6, height: 6)
                 Text(session.keyboard.activeOS.displayTitle)
-                    .font(.caption.weight(.medium))
+                    .font(.caption2.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.65))
             }
 
@@ -82,29 +98,49 @@ public struct LowerInputDeckView: View {
                 ) {
                     session.pointer.toggleDragLock()
                 }
+            }
+
+            // Explicit 3-mode switcher: Laptop C-Deck / Full Trackpad / iOS System Keyboard
+            HStack(spacing: 3) {
+                topMicroButton(
+                    symbol: "laptopcomputer",
+                    active: session.deck.mode == .laptopDeck,
+                    label: "笔记本键鼠"
+                ) {
+                    session.deck.showLaptopDeck()
+                }
+
+                if session.isGraphical {
+                    topMicroButton(
+                        symbol: "rectangle.and.hand.point.up.left",
+                        active: session.deck.mode == .fullTrackpad,
+                        label: "满屏触控板"
+                    ) {
+                        session.deck.showFullTrackpad()
+                    }
+                }
 
                 topMicroButton(
-                    symbol: session.deck.isNativeKeyboardActive ? "rectangle.and.hand.point.up.left" : "keyboard",
-                    active: session.deck.isNativeKeyboardActive,
-                    label: session.deck.isNativeKeyboardActive ? "全屏触控板" : "唤起原生键盘"
+                    symbol: "globe",
+                    active: session.deck.mode == .systemKeyboard,
+                    label: "系统输入法"
                 ) {
-                    session.deck.toggleMode()
+                    session.deck.toggleSystemKeyboard()
                 }
             }
 
             moreMenu
         }
-        .frame(height: 28)
     }
 
     private func topMicroButton(symbol: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(active ? .white : .white.opacity(0.75))
-                .frame(width: 34, height: 26)
+                .frame(width: 32, height: 24)
                 .background(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(active ? Color.accentColor : Color.white.opacity(0.08))
                 )
         }
@@ -124,15 +160,19 @@ public struct LowerInputDeckView: View {
                     }
                 }
 
-                Toggle("点击输入框自动唤起键盘", isOn: Binding(
-                    get: { session.deck.autoSwitchOnTextInput },
-                    set: { session.deck.autoSwitchOnTextInput = $0 }
-                ))
-
                 Button {
                     session.resetViewportOverview()
                 } label: {
                     Label("还原 100% 完整画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
+                }
+            }
+
+            Picker("键盘震动", selection: Binding(
+                get: { session.keyboard.hapticMode },
+                set: { session.keyboard.setHapticMode($0) }
+            )) {
+                ForEach(KeyboardHapticMode.allCases) { mode in
+                    Text(mode.displayTitle).tag(mode)
                 }
             }
 
@@ -152,7 +192,7 @@ public struct LowerInputDeckView: View {
 
             if allowCollapse {
                 Button {
-                    session.deck.showTrackpad()
+                    session.deck.showLaptopDeck()
                     session.posture.consoleDrawerExpanded = false
                     session.posture.setManualLaptopOverride(false)
                 } label: {
@@ -173,10 +213,10 @@ public struct LowerInputDeckView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 12.5, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.75))
-                .frame(width: 34, height: 26)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .frame(width: 32, height: 24)
+                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
     }
 }

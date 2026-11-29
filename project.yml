@@ -58,10 +58,13 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
     dependencies:
+      - target: DuoRDPWidget
+        embed: true
       - framework: Vendor/Frameworks/FreeRDP.xcframework
         embed: false
       - framework: Vendor/Frameworks/OpenSSL.xcframework
         embed: false
+      - sdk: ActivityKit.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: VideoToolbox.framework
@@ -78,3 +81,27 @@ targets:
     scheme:
       testTargets: []
       gatherCoverageData: false
+
+  DuoRDPWidget:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: WidgetExtension
+        excludes:
+          - Info.plist
+      - path: Sources/Shared/SessionLiveActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_NAME: DuoRDPWidget
+        PRODUCT_BUNDLE_IDENTIFIER: com.remotectrl.duordp.widget
+        INFOPLIST_FILE: WidgetExtension/Info.plist
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework

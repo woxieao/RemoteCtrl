@@ -77,8 +77,10 @@ struct DuoInputCommand {
 @interface FreeRDPClientBridge () {
     freerdp *_instance;
     HANDLE _inputEvent;
+    std::atomic<uint64_t> _sessionGeneration;
     std::atomic<bool> _running;
     std::atomic<bool> _connected;
+    std::mutex _instanceMutex;
     std::mutex _inputMutex;
     std::deque<DuoInputCommand> _inputQueue;
 }
@@ -429,6 +431,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 - (instancetype)init {
     self = [super init];
     if (self) {
+        _sessionGeneration.store(0);
         _running.store(false);
         _connected.store(false);
         _inputEvent = CreateEvent(NULL, TRUE, FALSE, NULL);
@@ -556,6 +559,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
 - (void)connectWithOptions:(DuoRDPConnectionOptions *)options {
     [self disconnect];
+    const uint64_t nextGen = _sessionGeneration.fetch_add(1) + 1;
     {
         std::lock_guard<std::mutex> lock(_inputMutex);
         _inputQueue.clear();
@@ -564,24 +568,30 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     self.currentOptions = options;
     _running.store(true);
 
-    self.workerThread = [[NSThread alloc] initWithTarget:self selector:@selector(sessionThreadMain) object:nil];
+    self.workerThread = [[NSThread alloc] initWithTarget:self
+                                                selector:@selector(sessionThreadMainWithGeneration:)
+                                                  object:@(nextGen)];
     self.workerThread.name = @"com.remotectrl.freerdp.session";
     self.workerThread.qualityOfService = NSQualityOfServiceUserInteractive;
     [self.workerThread start];
 }
 
 - (void)disconnect {
+    _sessionGeneration.fetch_add(1);
     _running.store(false);
+    _connected.store(false);
     if (_inputEvent) SetEvent(_inputEvent);
+    std::lock_guard<std::mutex> lock(_instanceMutex);
     if (_instance && _instance->context) {
         freerdp_abort_connect_context(_instance->context);
     }
 }
 
-- (void)sessionThreadMain {
+- (void)sessionThreadMainWithGeneration:(NSNumber *)generationNumber {
     @autoreleasepool {
+        const uint64_t myGen = generationNumber.unsignedLongLongValue;
         DuoRDPConnectionOptions *opts = self.currentOptions;
-        if (!opts) return;
+        if (!opts || _sessionGeneration.load() != myGen) return;
 
         duo_init_freerdp_once();
         duo_clear_last_wlog_error();
@@ -616,7 +626,15 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(instance->context);
         ctx->bridge = self;
-        _instance = instance;
+        {
+            std::lock_guard<std::mutex> lock(_instanceMutex);
+            if (_sessionGeneration.load() != myGen) {
+                freerdp_context_free(instance);
+                freerdp_free(instance);
+                return;
+            }
+            _instance = instance;
+        }
 
         rdpSettings *settings = instance->context->settings;
 
@@ -694,12 +712,35 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             NSString *msg = detail.length > 0
                 ? [NSString stringWithFormat:@"连接失败 (0x%08X): %s\n%@", err, freerdp_get_last_error_string(err), detail]
                 : [NSString stringWithFormat:@"连接失败 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
-            [self emitLog:@"ERROR" message:msg];
+            const bool isCurrent = (_sessionGeneration.load() == myGen);
+            if (isCurrent) {
+                [self emitLog:@"ERROR" message:msg];
+            }
+            {
+                std::lock_guard<std::mutex> lock(_instanceMutex);
+                if (_instance == instance) {
+                    _instance = nullptr;
+                }
+            }
             freerdp_context_free(instance);
             freerdp_free(instance);
-            _instance = nullptr;
-            _running.store(false);
-            [self.delegate bridgeDidDisconnectWithError:msg];
+            if (isCurrent) {
+                _running.store(false);
+                [self.delegate bridgeDidDisconnectWithError:msg];
+            }
+            return;
+        }
+
+        if (_sessionGeneration.load() != myGen) {
+            {
+                std::lock_guard<std::mutex> lock(_instanceMutex);
+                if (_instance == instance) {
+                    _instance = nullptr;
+                }
+            }
+            freerdp_disconnect(instance);
+            freerdp_context_free(instance);
+            freerdp_free(instance);
             return;
         }
 
@@ -712,7 +753,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         NSString *disconnectReason = nil;
         HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
 
-        while (_running.load() && !freerdp_shall_disconnect_context(instance->context)) {
+        while (_running.load() && _sessionGeneration.load() == myGen && !freerdp_shall_disconnect_context(instance->context)) {
             // Drain autorelease pool every single iteration so frame/callback ObjC allocations never accumulate!
             @autoreleasepool {
                 [self drainInputQueueOnWorkerThread:instance];
@@ -751,7 +792,8 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             }
         }
 
-        if (!disconnectReason && _running.load()) {
+        const bool isCurrent = (_sessionGeneration.load() == myGen);
+        if (!disconnectReason && isCurrent && _running.load()) {
             const UINT32 err = freerdp_get_last_error(instance->context);
             if (err != FREERDP_ERROR_NONE) {
                 disconnectReason = [NSString stringWithFormat:@"远端断开 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
@@ -760,14 +802,21 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             }
         }
 
-        _connected.store(false);
-        _running.store(false);
+        {
+            std::lock_guard<std::mutex> lock(_instanceMutex);
+            if (_instance == instance) {
+                _instance = nullptr;
+            }
+        }
         freerdp_disconnect(instance);
         freerdp_context_free(instance);
         freerdp_free(instance);
-        _instance = nullptr;
 
-        [self.delegate bridgeDidDisconnectWithError:disconnectReason];
+        if (isCurrent) {
+            _connected.store(false);
+            _running.store(false);
+            [self.delegate bridgeDidDisconnectWithError:disconnectReason];
+        }
     }
 }
 

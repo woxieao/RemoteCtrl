@@ -19,6 +19,14 @@ struct DuoRDPApp: App {
                     }
                 )
             }
+            .onOpenURL { url in
+                // Triggered when tapping the Dynamic Island or Lock Screen Live Activity (`duordp://resume`).
+                // If an active session is already presented, iOS brings it straight to foreground.
+                guard url.scheme?.lowercased() == "duordp" else { return }
+                if activeHost == nil, let first = hostStore.hosts.first {
+                    activeHost = first
+                }
+            }
         }
     }
 }
