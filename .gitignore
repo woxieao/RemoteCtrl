@@ -1,0 +1,21 @@
+# Build & Xcode artifacts
+*.xcodeproj/
+*.xcworkspace/
+build/
+DerivedData/
+dist/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Cached prebuilt vendor frameworks (fetched by CI or build script)
+Vendor/Frameworks/
+Vendor/build/
+Vendor/src/
+
+# macOS / Windows clutter
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo

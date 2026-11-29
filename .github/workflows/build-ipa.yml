@@ -1,0 +1,82 @@
+name: Build DuoRDP Unsigned IPA (Sideloadly)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
+  workflow_dispatch:
+    inputs:
+      freerdp_release_tag:
+        description: "Cached FreeRDP Release tag"
+        required: false
+        default: "freerdp-3.33.1"
+
+permissions:
+  contents: read
+
+jobs:
+  build-ipa:
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 27.1 and install XcodeGen
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer || true
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Download cached FreeRDP XCFrameworks
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.freerdp_release_tag || 'freerdp-3.33.1' }}
+        run: |
+          mkdir -p Vendor/Frameworks
+          gh release download "$TAG" -p "FreeRDP-iOS-XCFrameworks.zip" -D Vendor/Frameworks
+          unzip -q Vendor/Frameworks/FreeRDP-iOS-XCFrameworks.zip -d Vendor/Frameworks
+          rm -f Vendor/Frameworks/FreeRDP-iOS-XCFrameworks.zip
+          ls -la Vendor/Frameworks
+
+      - name: Generate Xcode project via XcodeGen
+        run: |
+          xcodegen generate
+
+      - name: Build DuoRDP.app for iOS arm64 (unsigned)
+        run: |
+          xcodebuild \
+            -project DuoRDP.xcodeproj \
+            -scheme DuoRDP \
+            -sdk iphoneos \
+            -configuration Release \
+            -arch arm64 \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package DuoRDP-unsigned.ipa
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/DuoRDP.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: DuoRDP.app not found at $APP_PATH" >&2
+            exit 1
+          fi
+          mkdir -p dist/Payload
+          cp -R "$APP_PATH" dist/Payload/
+          cd dist
+          zip -r -9 DuoRDP-unsigned.ipa Payload
+          ls -lh DuoRDP-unsigned.ipa
+
+      - name: Upload DuoRDP-unsigned.ipa Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DuoRDP-unsigned-ipa
+          path: dist/DuoRDP-unsigned.ipa
+          retention-days: 14
