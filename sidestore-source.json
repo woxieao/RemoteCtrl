@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T14:04:18Z",
-      "versionDescription": "refactor: native iOS/third-party keyboard bridge with OS modifier ribbon and above-keyboard mini trackpad",
+      "versionDate": "2026-11-29T14:57:47Z",
+      "versionDescription": "fix: Swift 6 region isolation in hardware key repeat and ActivityKit Live Activity",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 3877002,
+      "size": 4002671,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "6",
-          "date": "2026-11-29T14:04:18Z",
-          "localizedDescription": "refactor: native iOS/third-party keyboard bridge with OS modifier ribbon and above-keyboard mini trackpad",
+          "buildVersion": "8",
+          "date": "2026-11-29T14:57:47Z",
+          "localizedDescription": "fix: Swift 6 region isolation in hardware key repeat and ActivityKit Live Activity",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 3877002,
+          "size": 4002671,
           "minOSVersion": "17.0"
         }
       ],
