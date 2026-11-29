@@ -25,7 +25,7 @@ public struct HostListView: View {
                         ContentUnavailableView {
                             Label("还没有远程主机", systemImage: "network")
                         } description: {
-                            Text("支持 Windows RDP、VNC、苹果远程桌面 (ARD) 与 SSH 终端，自动适配所有 iPhone 分辨率、iPad 与 iPhone Duo 折叠屏。")
+                            Text("支持 Windows RDP、VNC、苹果远程桌面与 SSH 终端，填好地址和密码即可连接。")
                         } actions: {
                             Button("添加远程主机") {
                                 showNewHostSheet = true
@@ -35,45 +35,8 @@ public struct HostListView: View {
                     } else {
                         List {
                             ForEach(filteredHosts) { host in
-                                Button {
+                                HostRowView(host: host) {
                                     onConnect(host)
-                                } label: {
-                                    HStack(spacing: 14) {
-                                        Image(systemName: host.protocolKind.systemImage)
-                                            .font(.title3)
-                                            .foregroundStyle(accentColor(for: host.protocolKind))
-                                            .frame(width: 42, height: 42)
-                                            .background(
-                                                accentColor(for: host.protocolKind).opacity(0.15),
-                                                in: RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                            )
-
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            HStack(spacing: 6) {
-                                                Text(host.name)
-                                                    .font(.headline)
-                                                    .foregroundStyle(.primary)
-                                                Text(host.protocolKind.shortTag)
-                                                    .font(.caption2.bold())
-                                                    .padding(.horizontal, 6)
-                                                    .padding(.vertical, 2)
-                                                    .background(accentColor(for: host.protocolKind).opacity(0.16), in: Capsule())
-                                                    .foregroundStyle(accentColor(for: host.protocolKind))
-                                            }
-                                            Text(host.subtitleSummary)
-                                                .font(.caption.monospaced())
-                                                .foregroundStyle(.secondary)
-                                            Text(protocolDetailSummary(host))
-                                                .font(.caption2)
-                                                .foregroundStyle(.tertiary)
-                                        }
-
-                                        Spacer()
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption.bold())
-                                            .foregroundStyle(.tertiary)
-                                    }
-                                    .padding(.vertical, 4)
                                 }
                                 .swipeActions(edge: .trailing) {
                                     Button(role: .destructive) {
@@ -148,26 +111,45 @@ public struct HostListView: View {
         }
         .buttonStyle(.plain)
     }
+}
 
-    private func accentColor(for kind: RemoteProtocolKind) -> Color {
-        switch kind {
-        case .rdp: .blue
-        case .vnc: .orange
-        case .appleARD: .purple
-        case .ssh: .green
-        }
-    }
+private struct HostRowView: View {
+    let host: HostProfile
+    let onTap: () -> Void
 
-    private func protocolDetailSummary(_ host: HostProfile) -> String {
-        switch host.protocolKind {
-        case .rdp:
-            return "\(host.codecPreference.rawValue) · \(host.transportPreference.displayTitle)"
-        case .vnc:
-            return "RFB 3.8 图形桌面"
-        case .appleARD:
-            return "macOS 屏幕共享 · ⌘ 键位映射"
-        case .ssh:
-            return "SSH 终端 · \(host.sshAuthMethod.displayTitle)"
+    var body: some View {
+        let color = host.protocolKind.accentColor
+        Button(action: onTap) {
+            HStack(spacing: 14) {
+                Image(systemName: host.protocolKind.systemImage)
+                    .font(.title3)
+                    .foregroundStyle(color)
+                    .frame(width: 42, height: 42)
+                    .background(color.opacity(0.15), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(host.effectiveDisplayName)
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(host.protocolKind.shortTag)
+                            .font(.caption2.bold())
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(color.opacity(0.16), in: Capsule())
+                            .foregroundStyle(color)
+                    }
+                    Text(host.subtitleSummary)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.secondary)
+                }
+
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption.bold())
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 4)
         }
     }
 }
@@ -178,8 +160,9 @@ private struct HostEditorSheet: View {
     @State private var profile: HostProfile
     @State private var password: String
     @State private var sshPrivateKey: String
-    @State private var lanPortText: String
-    @State private var wanPortText: String
+    @State private var customPortText: String
+    @State private var showAdvanced = false
+
     let onSave: (HostProfile, String, String) -> Void
 
     init(
@@ -191,73 +174,64 @@ private struct HostEditorSheet: View {
         self._profile = State(initialValue: profile)
         self._password = State(initialValue: initialPassword)
         self._sshPrivateKey = State(initialValue: initialSSHKey)
-        self._lanPortText = State(initialValue: String(profile.lanEndpoint.port))
-        self._wanPortText = State(initialValue: String(profile.wanEndpoint.port))
+        self._customPortText = State(initialValue: profile.portOverride.map(String.init) ?? "")
         self.onSave = onSave
     }
+
+    private var descriptor: ProtocolDescriptor { profile.protocolKind.descriptor }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("连接协议与名称") {
-                    Picker("协议类型", selection: $profile.protocolKind) {
+                Section {
+                    Picker("协议", selection: $profile.protocolKind) {
                         ForEach(RemoteProtocolKind.allCases) { kind in
                             Label(kind.displayName, systemImage: kind.systemImage).tag(kind)
                         }
                     }
-                    .onChange(of: profile.protocolKind) { oldKind, newKind in
-                        // Update ports automatically if still on previous protocol's default port
-                        if lanPortText == String(oldKind.defaultPort) {
-                            lanPortText = String(newKind.defaultPort)
-                        }
-                        if wanPortText == String(oldKind.defaultPort) {
-                            wanPortText = String(newKind.defaultPort)
+
+                    TextField("主机地址（IP 或域名，可选 :端口）", text: $profile.address)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .keyboardType(.URL)
+
+                    if let parsed = profile.primaryEndpoint {
+                        HStack {
+                            Text("自动识别")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Text("\(parsed.inferredScope.rawValue) · \(parsed.displayAddress)")
+                                .font(.caption.monospaced())
+                                .foregroundStyle(.secondary)
                         }
                     }
-
-                    TextField("显示名称", text: $profile.name)
                 }
 
-                Section("局域网地址（优先直连，可选）") {
-                    TextField("IP 或主机名，例如 192.168.1.100", text: $profile.lanEndpoint.host)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("端口（默认 \(profile.protocolKind.defaultPort)）", text: $lanPortText)
-                        .keyboardType(.numberPad)
-                }
-
-                Section("公网地址（外网自动回退，可选）") {
-                    TextField("域名或公网 IP，例如 home.example.com", text: $profile.wanEndpoint.host)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                    TextField("外网映射端口", text: $wanPortText)
-                        .keyboardType(.numberPad)
-                }
-
-                Section("认证凭据（安全存入 Keychain）") {
-                    if profile.protocolKind != .vnc {
-                        TextField(usernamePlaceholder, text: $profile.username)
+                Section {
+                    if descriptor.supportsUsername {
+                        TextField(descriptor.usernamePlaceholder, text: $profile.username)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                     }
 
-                    if profile.protocolKind == .ssh {
+                    if descriptor.supportsSSHKey {
                         Picker("认证方式", selection: $profile.sshAuthMethod) {
-                            ForEach(SSHAuthMethod.allCases) { m in
-                                Text(m.displayTitle).tag(m)
+                            ForEach(SSHAuthMethod.allCases) { method in
+                                Text(method.displayTitle).tag(method)
                             }
                         }
                     }
 
-                    if profile.protocolKind != .ssh || profile.sshAuthMethod == .password {
-                        SecureField(passwordPlaceholder, text: $password)
+                    if !descriptor.supportsSSHKey || profile.sshAuthMethod == .password {
+                        SecureField(descriptor.passwordPlaceholder, text: $password)
                     } else {
                         TextEditor(text: $sshPrivateKey)
                             .font(.caption.monospaced())
                             .frame(minHeight: 90)
                             .overlay(alignment: .topLeading) {
                                 if sshPrivateKey.isEmpty {
-                                    Text("粘贴 OpenSSH / PEM 私钥内容...")
+                                    Text("粘贴 OpenSSH / PEM 私钥...")
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                         .padding(.top, 8)
@@ -266,34 +240,59 @@ private struct HostEditorSheet: View {
                             }
                     }
 
-                    if profile.protocolKind == .rdp {
-                        TextField("域（个人电脑留空）", text: $profile.domain)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
+                    TextField("名称（选填，留空使用地址）", text: $profile.name)
+                }
+
+                if descriptor.supportsAudio {
+                    Section {
+                        Toggle("播放远程音频", isOn: $profile.enableAudio)
                     }
                 }
 
-                if profile.protocolKind == .rdp {
-                    Section("RDP 画质与传输策略") {
-                        Picker("视频编码", selection: $profile.codecPreference) {
-                            ForEach(VideoCodecPreference.allCases) { item in
-                                Text(item.displayTitle).tag(item)
-                            }
-                        }
-                        Picker("公网传输协议", selection: $profile.transportPreference) {
-                            ForEach(TransportPreference.allCases) { item in
-                                Text(item.displayTitle).tag(item)
-                            }
-                        }
-                        Toggle("展平态启用 Windows 原生多点触控", isOn: $profile.enableMultiTouch)
-                        Toggle("同步双向剪贴板", isOn: $profile.enableClipboard)
-                        Toggle("播放远程音频", isOn: $profile.enableAudio)
-                    }
-                } else if profile.protocolKind == .appleARD {
-                    Section("苹果远程桌面提示") {
-                        Text("在目标 Mac 的「系统设置 → 通用 → 共享 → 屏幕共享」中开启 VNC 密码即可直连；会话中将自动启用 ⌘ Command / ⌥ Option 快捷键栏。")
+                if let hint = descriptor.setupHint {
+                    Section {
+                        Text(hint)
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                Section {
+                    DisclosureGroup("高级选项", isExpanded: $showAdvanced) {
+                        TextField("自定义端口（默认 \(descriptor.defaultPort)）", text: $customPortText)
+                            .keyboardType(.numberPad)
+
+                        TextField("备用地址（主地址连不上时自动切换）", text: $profile.fallbackAddress)
+                            .autocorrectionDisabled()
+                            .textInputAutocapitalization(.never)
+                            .keyboardType(.URL)
+
+                        Picker("键盘布局", selection: $profile.keyboardOSOverride) {
+                            Text("自动（\(descriptor.defaultKeyboardOS.displayTitle)）").tag(Optional<RemoteKeyboardOS>.none)
+                            ForEach(RemoteKeyboardOS.allCases) { os in
+                                Text(os.displayTitle).tag(Optional(os))
+                            }
+                        }
+
+                        if descriptor.supportsDomain {
+                            TextField("Windows 域（个人电脑留空）", text: $profile.domain)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+
+                        if descriptor.supportsVideoTuning {
+                            Picker("视频编码", selection: $profile.codecPreference) {
+                                ForEach(VideoCodecPreference.allCases) { item in
+                                    Text(item.displayTitle).tag(item)
+                                }
+                            }
+                            Picker("传输策略", selection: $profile.transportPreference) {
+                                ForEach(TransportPreference.allCases) { item in
+                                    Text(item.displayTitle).tag(item)
+                                }
+                            }
+                            Toggle("同步剪贴板", isOn: $profile.enableClipboard)
+                        }
                     }
                 }
             }
@@ -305,32 +304,14 @@ private struct HostEditorSheet: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
-                        let def = profile.protocolKind.defaultPort
-                        profile.lanEndpoint.port = UInt16(lanPortText) ?? def
-                        profile.wanEndpoint.port = UInt16(wanPortText) ?? def
+                        let trimmedPort = customPortText.trimmingCharacters(in: .whitespacesAndNewlines)
+                        profile.portOverride = UInt16(trimmedPort)
                         onSave(profile, password, sshPrivateKey)
                         dismiss()
                     }
-                    .disabled(!profile.lanEndpoint.isConfigured && !profile.wanEndpoint.isConfigured)
+                    .disabled(!profile.isValid)
                 }
             }
-        }
-    }
-
-    private var usernamePlaceholder: String {
-        switch profile.protocolKind {
-        case .rdp: "Windows 用户名 / 微软账号"
-        case .appleARD: "macOS 用户名（VNC 密码模式可留空）"
-        case .ssh: "SSH 用户名（如 root / ubuntu）"
-        case .vnc: "用户名"
-        }
-    }
-
-    private var passwordPlaceholder: String {
-        switch profile.protocolKind {
-        case .rdp: "Windows 登录密码"
-        case .vnc, .appleARD: "VNC 屏幕共享密码"
-        case .ssh: "SSH 登录密码"
         }
     }
 }

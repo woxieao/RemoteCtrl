@@ -1,41 +1,24 @@
 import Foundation
 
-public struct ShortcutPreset: Identifiable, Sendable {
-    public let id: String
-    public let title: String
-    public let modifier: RemoteKeyDescriptor
-    public let asciiChar: Character
-    public let terminalByte: UInt8?
-
-    public init(
-        title: String,
-        modifier: RemoteKeyDescriptor,
-        asciiChar: Character,
-        terminalByte: UInt8? = nil
-    ) {
-        self.id = "\(title)-\(asciiChar)"
-        self.title = title
-        self.modifier = modifier
-        self.asciiChar = asciiChar
-        self.terminalByte = terminalByte
-    }
-}
-
+/// Shared protocol-agnostic key descriptors & RDP scancode lookup table.
+/// OS-specific layouts live in `Sources/Keyboard/BaseKeyboardLayout.swift`.
 public enum RemoteKeyboardPresets {
-    // Common special keys carrying RDP Scancode, X11 KeySym (VNC/ARD), and ANSI escape (SSH)
     public static let escape = RemoteKeyDescriptor(label: "Esc", rdpScancode: 0x01, x11KeySym: 0xFF1B, ansiSequence: "\u{1B}")
     public static let tab = RemoteKeyDescriptor(label: "Tab", rdpScancode: 0x0F, x11KeySym: 0xFF09, ansiSequence: "\t", isFocusJumpKey: true)
+    public static let capsLock = RemoteKeyDescriptor(label: "Caps", rdpScancode: 0x3A, x11KeySym: 0xFFE5)
     public static let leftCtrl = RemoteKeyDescriptor(label: "Ctrl", rdpScancode: 0x1D, x11KeySym: 0xFFE3, isModifier: true)
     public static let leftAlt = RemoteKeyDescriptor(label: "Alt", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
-    public static let leftOption = RemoteKeyDescriptor(id: "opt", label: "⌥ Opt", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
+    public static let leftOption = RemoteKeyDescriptor(id: "opt", label: "⌥", rdpScancode: 0x38, x11KeySym: 0xFFE9, isModifier: true)
     public static let leftShift = RemoteKeyDescriptor(label: "Shift", rdpScancode: 0x2A, x11KeySym: 0xFFE1, isModifier: true)
     public static let leftWin = RemoteKeyDescriptor(label: "Win", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
-    public static let leftCmd = RemoteKeyDescriptor(id: "cmd", label: "⌘ Cmd", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true, isFocusJumpKey: true)
+    public static let leftCmd = RemoteKeyDescriptor(id: "cmd", label: "⌘", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true, isFocusJumpKey: true)
     public static let superKey = RemoteKeyDescriptor(id: "super", label: "Super", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
 
+    public static let space = RemoteKeyDescriptor(label: "Space", rdpScancode: 0x39, x11KeySym: 0x0020, ansiSequence: " ")
     public static let backspace = RemoteKeyDescriptor(label: "⌫", rdpScancode: 0x0E, x11KeySym: 0xFF08, ansiSequence: "\u{7F}")
     public static let enter = RemoteKeyDescriptor(label: "↵", rdpScancode: 0x1C, x11KeySym: 0xFF0D, ansiSequence: "\r")
     public static let deleteKey = RemoteKeyDescriptor(label: "Del", rdpScancode: 0x53, rdpExtended: true, x11KeySym: 0xFFFF, ansiSequence: "\u{1B}[3~")
+    public static let insertKey = RemoteKeyDescriptor(label: "Ins", rdpScancode: 0x52, rdpExtended: true, x11KeySym: 0xFF63, ansiSequence: "\u{1B}[2~")
 
     public static let up = RemoteKeyDescriptor(label: "↑", rdpScancode: 0x48, rdpExtended: true, x11KeySym: 0xFF52, ansiSequence: "\u{1B}[A")
     public static let down = RemoteKeyDescriptor(label: "↓", rdpScancode: 0x50, rdpExtended: true, x11KeySym: 0xFF54, ansiSequence: "\u{1B}[B")
@@ -43,6 +26,8 @@ public enum RemoteKeyboardPresets {
     public static let right = RemoteKeyDescriptor(label: "→", rdpScancode: 0x4D, rdpExtended: true, x11KeySym: 0xFF53, ansiSequence: "\u{1B}[C")
     public static let home = RemoteKeyDescriptor(label: "Home", rdpScancode: 0x47, rdpExtended: true, x11KeySym: 0xFF50, ansiSequence: "\u{1B}[H")
     public static let end = RemoteKeyDescriptor(label: "End", rdpScancode: 0x4F, rdpExtended: true, x11KeySym: 0xFF57, ansiSequence: "\u{1B}[F")
+    public static let pageUp = RemoteKeyDescriptor(label: "PgUp", rdpScancode: 0x49, rdpExtended: true, x11KeySym: 0xFF55, ansiSequence: "\u{1B}[5~")
+    public static let pageDown = RemoteKeyDescriptor(label: "PgDn", rdpScancode: 0x51, rdpExtended: true, x11KeySym: 0xFF56, ansiSequence: "\u{1B}[6~")
 
     public static let functionKeys: [RemoteKeyDescriptor] = [
         RemoteKeyDescriptor(label: "F1", rdpScancode: 0x3B, x11KeySym: 0xFFBE, ansiSequence: "\u{1B}OP"),
@@ -58,51 +43,6 @@ public enum RemoteKeyboardPresets {
         RemoteKeyDescriptor(label: "F11", rdpScancode: 0x57, x11KeySym: 0xFFC8, ansiSequence: "\u{1B}[23~"),
         RemoteKeyDescriptor(label: "F12", rdpScancode: 0x58, x11KeySym: 0xFFC9, ansiSequence: "\u{1B}[24~")
     ]
-
-    public static let navRow: [RemoteKeyDescriptor] = [left, up, down, right, deleteKey, home, end]
-
-    public static let terminalSymbols: [String] = ["|", "~", "/", "-", "_", "`", "{", "}", "[", "]", "$", "&"]
-
-    public static func modifierRow(for os: RemoteKeyboardOS) -> [RemoteKeyDescriptor] {
-        switch os {
-        case .windows:
-            return [escape, tab, leftCtrl, leftAlt, leftWin, leftShift]
-        case .macOS:
-            return [escape, tab, leftCmd, leftOption, leftCtrl, leftShift]
-        case .linux:
-            return [escape, tab, leftCtrl, leftAlt, superKey, leftShift]
-        case .terminal:
-            return [escape, tab, leftCtrl, leftAlt]
-        }
-    }
-
-    public static func shortcuts(for os: RemoteKeyboardOS) -> [ShortcutPreset] {
-        switch os {
-        case .windows, .linux:
-            return [
-                ShortcutPreset(title: "复制", modifier: leftCtrl, asciiChar: "c"),
-                ShortcutPreset(title: "粘贴", modifier: leftCtrl, asciiChar: "v"),
-                ShortcutPreset(title: "全选", modifier: leftCtrl, asciiChar: "a"),
-                ShortcutPreset(title: "地址栏", modifier: leftCtrl, asciiChar: "l"),
-                ShortcutPreset(title: "搜索", modifier: leftCtrl, asciiChar: "f")
-            ]
-        case .macOS:
-            return [
-                ShortcutPreset(title: "⌘C", modifier: leftCmd, asciiChar: "c"),
-                ShortcutPreset(title: "⌘V", modifier: leftCmd, asciiChar: "v"),
-                ShortcutPreset(title: "⌘A", modifier: leftCmd, asciiChar: "a"),
-                ShortcutPreset(title: "⌘L", modifier: leftCmd, asciiChar: "l"),
-                ShortcutPreset(title: "聚焦搜索", modifier: leftCmd, asciiChar: " ")
-            ]
-        case .terminal:
-            return [
-                ShortcutPreset(title: "Ctrl+C", modifier: leftCtrl, asciiChar: "c", terminalByte: 0x03),
-                ShortcutPreset(title: "Ctrl+D", modifier: leftCtrl, asciiChar: "d", terminalByte: 0x04),
-                ShortcutPreset(title: "Ctrl+L", modifier: leftCtrl, asciiChar: "l", terminalByte: 0x0C),
-                ShortcutPreset(title: "Ctrl+Z", modifier: leftCtrl, asciiChar: "z", terminalByte: 0x1A)
-            ]
-        }
-    }
 
     public static func rdpScancode(forASCII char: Character) -> UInt16? {
         switch char.lowercased() {
@@ -142,6 +82,17 @@ public enum RemoteKeyboardPresets {
         case "8": 0x09
         case "9": 0x0A
         case "0": 0x0B
+        case "-": 0x0C
+        case "=": 0x0D
+        case "[": 0x1A
+        case "]": 0x1B
+        case ";": 0x27
+        case "'": 0x28
+        case "`": 0x29
+        case "\\": 0x2B
+        case ",": 0x33
+        case ".": 0x34
+        case "/": 0x35
         case " ": 0x39
         default: nil
         }

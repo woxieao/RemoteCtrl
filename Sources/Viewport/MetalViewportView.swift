@@ -20,33 +20,19 @@ private struct MetalDiffBounds {
     var changedCount: UInt32
 }
 
+/// Thin Metal viewport bridge that renders remote frames at up to 120Hz (100% Aspect-Fit at scale 1.0)
+/// and delegates all pointer gestures to the shared `PointerController`.
 public struct MetalViewportView: UIViewRepresentable {
     public let camera: ViewportCamera
-    public let focusEngine: FocusAnchorEngine
+    public let pointer: PointerController
     public let frameBridge: MetalFrameCoordinator
-    public let enableNativeMultiTouch: Bool
-    public let onTapRemote: @MainActor (CGPoint) -> Void
-    public let onTouchEvent: @MainActor (TouchPhaseEvent) -> Void
-
-    public enum TouchPhaseEvent: Sendable {
-        case began(id: Int32, point: CGPoint)
-        case moved(id: Int32, point: CGPoint)
-        case ended(id: Int32, point: CGPoint)
-    }
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(
-            camera: camera,
-            focusEngine: focusEngine,
-            frameBridge: frameBridge,
-            enableNativeMultiTouch: enableNativeMultiTouch,
-            onTapRemote: onTapRemote,
-            onTouchEvent: onTouchEvent
-        )
+        Coordinator(camera: camera, pointer: pointer, frameBridge: frameBridge)
     }
 
-    public func makeUIView(context: Context) -> InteractiveMTKView {
-        let view = InteractiveMTKView(frame: .zero, device: frameBridge.device)
+    public func makeUIView(context: Context) -> MTKView {
+        let view = MTKView(frame: .zero, device: frameBridge.device)
         view.clearColor = MTLClearColor(red: 0.04, green: 0.04, blue: 0.06, alpha: 1.0)
         view.colorPixelFormat = .bgra8Unorm
         view.framebufferOnly = true
@@ -55,55 +41,60 @@ public struct MetalViewportView: UIViewRepresentable {
         view.enableSetNeedsDisplay = false
         view.isMultipleTouchEnabled = true
         view.delegate = context.coordinator
-        view.coordinator = context.coordinator
 
         let tap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTap(_:)))
         tap.numberOfTapsRequired = 1
+        tap.numberOfTouchesRequired = 1
         view.addGestureRecognizer(tap)
 
-        let pan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTwoFingerPan(_:)))
-        pan.minimumNumberOfTouches = 2
-        pan.maximumNumberOfTouches = 2
-        view.addGestureRecognizer(pan)
+        let twoFingerTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTwoFingerTap(_:)))
+        twoFingerTap.numberOfTapsRequired = 1
+        twoFingerTap.numberOfTouchesRequired = 2
+        view.addGestureRecognizer(twoFingerTap)
+
+        let singlePan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSinglePan(_:)))
+        singlePan.minimumNumberOfTouches = 1
+        singlePan.maximumNumberOfTouches = 1
+        singlePan.delegate = context.coordinator
+        view.addGestureRecognizer(singlePan)
+
+        // MacBook-style double-tap-and-hold drag
+        let tapHoldDrag = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTapHoldDrag(_:)))
+        tapHoldDrag.numberOfTapsRequired = 1
+        tapHoldDrag.minimumPressDuration = 0.08
+        tapHoldDrag.allowableMovement = 32
+        tapHoldDrag.delegate = context.coordinator
+        view.addGestureRecognizer(tapHoldDrag)
+
+        let twoFingerPan = UIPanGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTwoFingerPan(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.maximumNumberOfTouches = 2
+        twoFingerPan.delegate = context.coordinator
+        view.addGestureRecognizer(twoFingerPan)
 
         let pinch = UIPinchGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handlePinch(_:)))
+        pinch.delegate = context.coordinator
         view.addGestureRecognizer(pinch)
 
         return view
     }
 
-    public func updateUIView(_ uiView: InteractiveMTKView, context: Context) {
-        context.coordinator.enableNativeMultiTouch = enableNativeMultiTouch
-    }
+    public func updateUIView(_ uiView: MTKView, context: Context) {}
 
     @MainActor
-    public final class Coordinator: NSObject, MTKViewDelegate {
+    public final class Coordinator: NSObject, MTKViewDelegate, UIGestureRecognizerDelegate {
         let camera: ViewportCamera
-        let focusEngine: FocusAnchorEngine
+        let pointer: PointerController
         let frameBridge: MetalFrameCoordinator
-        var enableNativeMultiTouch: Bool
-        let onTapRemote: @MainActor (CGPoint) -> Void
-        let onTouchEvent: @MainActor (TouchPhaseEvent) -> Void
 
         private var lastDrawTime: CFTimeInterval = CACurrentMediaTime()
-        private var lastPanLocation: CGPoint = .zero
-        private var activeTouchIDs: [ObjectIdentifier: Int32] = [:]
-        private var nextTouchID: Int32 = 1
+        private var lastTwoFingerLoc: CGPoint = .zero
+        private var lastTapHoldLoc: CGPoint = .zero
 
-        init(
-            camera: ViewportCamera,
-            focusEngine: FocusAnchorEngine,
-            frameBridge: MetalFrameCoordinator,
-            enableNativeMultiTouch: Bool,
-            onTapRemote: @escaping @MainActor (CGPoint) -> Void,
-            onTouchEvent: @escaping @MainActor (TouchPhaseEvent) -> Void
-        ) {
+        init(camera: ViewportCamera, pointer: PointerController, frameBridge: MetalFrameCoordinator) {
             self.camera = camera
-            self.focusEngine = focusEngine
+            self.pointer = pointer
             self.frameBridge = frameBridge
-            self.enableNativeMultiTouch = enableNativeMultiTouch
-            self.onTapRemote = onTapRemote
-            self.onTouchEvent = onTouchEvent
         }
 
         public nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -115,29 +106,92 @@ public struct MetalViewportView: UIViewRepresentable {
                 lastDrawTime = now
 
                 camera.step(dt: dt)
-                frameBridge.render(in: view, camera: camera, pointerPosition: focusEngine.lastRemotePointer)
+                frameBridge.render(in: view, camera: camera, pointerPosition: pointer.remotePosition)
             }
+        }
+
+        public func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            // Allow pinch and two-finger pan together when manually zooming/panning
+            (gestureRecognizer is UIPinchGestureRecognizer && otherGestureRecognizer is UIPanGestureRecognizer)
+                || (gestureRecognizer is UIPanGestureRecognizer && otherGestureRecognizer is UIPinchGestureRecognizer)
         }
 
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view else { return }
+            let remote = camera.viewPointToRemote(gesture.location(in: view), in: view.bounds.size)
+            pointer.handleViewportTap(at: remote)
+        }
+
+        @objc func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let remote = camera.viewPointToRemote(gesture.location(in: view), in: view.bounds.size)
+            pointer.handleViewportTwoFingerTap(at: remote)
+        }
+
+        @objc func handleSinglePan(_ gesture: UIPanGestureRecognizer) {
+            guard let view = gesture.view else { return }
             let loc = gesture.location(in: view)
             let remote = camera.viewPointToRemote(loc, in: view.bounds.size)
-            focusEngine.recordTapAnchor(remote)
-            onTapRemote(remote)
+            switch gesture.state {
+            case .began:
+                pointer.handleViewportSinglePanBegan(at: remote)
+            case .changed:
+                let trans = gesture.translation(in: view)
+                let vel = gesture.velocity(in: view)
+                gesture.setTranslation(.zero, in: view)
+                pointer.handleViewportSinglePanChanged(translation: trans, velocity: vel, absoluteRemote: remote)
+            case .ended, .cancelled, .failed:
+                pointer.handleViewportSinglePanEnded()
+            default:
+                break
+            }
+        }
+
+        @objc func handleTapHoldDrag(_ gesture: UILongPressGestureRecognizer) {
+            guard let view = gesture.view else { return }
+            let loc = gesture.location(in: view)
+            switch gesture.state {
+            case .began:
+                lastTapHoldLoc = loc
+                if pointer.mode == .directTouch {
+                    pointer.moveCursorAbsolute(to: camera.viewPointToRemote(loc, in: view.bounds.size))
+                }
+                pointer.beginTapHoldDrag()
+            case .changed:
+                if pointer.mode == .directTouch {
+                    pointer.moveCursorAbsolute(to: camera.viewPointToRemote(loc, in: view.bounds.size))
+                } else {
+                    let delta = CGPoint(x: loc.x - lastTapHoldLoc.x, y: loc.y - lastTapHoldLoc.y)
+                    lastTapHoldLoc = loc
+                    pointer.moveCursorByTrackpad(translation: delta, velocity: .zero, sensitivity: 1.25)
+                }
+            case .ended, .cancelled, .failed:
+                pointer.endTapHoldDrag()
+            default:
+                break
+            }
         }
 
         @objc func handleTwoFingerPan(_ gesture: UIPanGestureRecognizer) {
             guard let view = gesture.view, view.bounds.width > 1, view.bounds.height > 1 else { return }
             let loc = gesture.location(in: view)
             if gesture.state == .began {
-                lastPanLocation = loc
+                lastTwoFingerLoc = loc
                 return
             }
-            let dx = (loc.x - lastPanLocation.x) / view.bounds.width
-            let dy = (loc.y - lastPanLocation.y) / view.bounds.height
-            lastPanLocation = loc
-            camera.applyManualPan(deltaNormalized: CGPoint(x: dx, y: dy))
+            if camera.scale > 1.05 {
+                let dx = (loc.x - lastTwoFingerLoc.x) / view.bounds.width
+                let dy = (loc.y - lastTwoFingerLoc.y) / view.bounds.height
+                lastTwoFingerLoc = loc
+                camera.applyManualPan(deltaNormalized: CGPoint(x: dx, y: dy))
+            } else {
+                let trans = gesture.translation(in: view)
+                gesture.setTranslation(.zero, in: view)
+                pointer.scroll(delta: trans)
+            }
         }
 
         @objc func handlePinch(_ gesture: UIPinchGestureRecognizer) {
@@ -147,57 +201,10 @@ public struct MetalViewportView: UIViewRepresentable {
                 let anchor = CGPoint(x: loc.x / view.bounds.width, y: loc.y / view.bounds.height)
                 camera.applyManualZoom(scaleMultiplier: gesture.scale, anchorNormalized: anchor)
                 gesture.scale = 1.0
+            } else if gesture.state == .ended && camera.targetScale < 1.05 {
+                camera.resetOverview()
             }
         }
-
-        func forwardTouches(_ touches: Set<UITouch>, phase: UITouch.Phase, in view: UIView) {
-            guard enableNativeMultiTouch else { return }
-            for touch in touches {
-                let key = ObjectIdentifier(touch)
-                let remote = camera.viewPointToRemote(touch.location(in: view), in: view.bounds.size)
-                switch phase {
-                case .began:
-                    let tid = nextTouchID
-                    nextTouchID = nextTouchID >= 1000 ? 1 : nextTouchID + 1
-                    activeTouchIDs[key] = tid
-                    onTouchEvent(.began(id: tid, point: remote))
-                case .moved:
-                    if let tid = activeTouchIDs[key] {
-                        onTouchEvent(.moved(id: tid, point: remote))
-                    }
-                case .ended, .cancelled:
-                    if let tid = activeTouchIDs.removeValue(forKey: key) {
-                        onTouchEvent(.ended(id: tid, point: remote))
-                    }
-                default:
-                    break
-                }
-            }
-        }
-    }
-}
-
-public final class InteractiveMTKView: MTKView {
-    weak var coordinator: MetalViewportView.Coordinator?
-
-    public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesBegan(touches, with: event)
-        coordinator?.forwardTouches(touches, phase: .began, in: self)
-    }
-
-    public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesMoved(touches, with: event)
-        coordinator?.forwardTouches(touches, phase: .moved, in: self)
-    }
-
-    public override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesEnded(touches, with: event)
-        coordinator?.forwardTouches(touches, phase: .ended, in: self)
-    }
-
-    public override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        super.touchesCancelled(touches, with: event)
-        coordinator?.forwardTouches(touches, phase: .cancelled, in: self)
     }
 }
 
@@ -246,7 +253,6 @@ public final class MetalFrameCoordinator {
         ensureTextures(width: packet.width, height: packet.height, device: device)
         guard let currTex = desktopTexture, let prevTex = previousDesktopTexture else { return nil }
 
-        // Copy current texture into previous before overwriting if diff is requested
         if computeDiff, let cmdBuf = commandQueue?.makeCommandBuffer(), let blit = cmdBuf.makeBlitCommandEncoder() {
             blit.copy(from: currTex, to: prevTex)
             blit.endEncoding()

@@ -16,12 +16,12 @@ public final class ViewportCamera {
     // Bottom occluded fraction (0..0.65) when system keyboard covers bottom of a standard iPhone screen
     public var bottomOccludedFraction: CGFloat = 0.0
 
-    // Tuning parameters (editable live in Debug HUD)
+    // Tuning parameters (auto-zoom disabled by default until explicitly enabled)
     public var focusZoomScale: CGFloat = 2.1
     public var deadzoneRatio: CGFloat = 0.50
     public var springStiffness: CGFloat = 160.0
     public var springDamping: CGFloat = 24.0
-    public var isAutoFocusEnabled: Bool = true
+    public var isAutoFocusEnabled: Bool = false
     public private(set) var isManualOverride: Bool = false
 
     // Desktop dimensions

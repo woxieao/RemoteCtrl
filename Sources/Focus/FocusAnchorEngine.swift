@@ -48,13 +48,13 @@ public final class FocusAnchorEngine {
     public func setLaptopFoldedFocus(_ folded: Bool) {
         isFocusActive = folded
         guard let camera else { return }
-        if folded {
-            camera.focusOn(remotePoint: activeAnchor, desiredScale: camera.focusZoomScale, force: true)
-            DiagnosticLog.shared.log(.focus, category: "Focus", "进入半折聚焦态 -> anchor=(\(Int(activeAnchor.x)),\(Int(activeAnchor.y))) scale=\(String(format: "%.1f", camera.focusZoomScale))")
-        } else {
-            camera.resetOverview()
-            DiagnosticLog.shared.log(.focus, category: "Focus", "退出半折态 -> 恢复全屏概览")
-        }
+        // Always keep 100% full desktop overview on posture transitions; never auto-zoom unexpectedly.
+        camera.resetOverview()
+        DiagnosticLog.shared.log(
+            .focus,
+            category: "Focus",
+            folded ? "进入双屏分屏态 -> 保持 100% 完整桌面显示" : "进入全屏态 -> 保持 100% 完整桌面显示"
+        )
     }
 
     public func recordTapAnchor(_ remotePoint: CGPoint) {
