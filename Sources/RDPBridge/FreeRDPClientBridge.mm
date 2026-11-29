@@ -1,9 +1,12 @@
 #import "FreeRDPClientBridge.h"
+#import <algorithm>
 #import <atomic>
 #import <mutex>
 
 #if defined(HAS_FREERDP_XCFRAMEWORK) && HAS_FREERDP_XCFRAMEWORK
 #include <freerdp/freerdp.h>
+#include <freerdp/addin.h>
+#include <freerdp/client.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/client/channels.h>
@@ -17,6 +20,7 @@
 #include <freerdp/codec/color.h>
 #include <winpr/synch.h>
 #include <winpr/crt.h>
+#include <winpr/wlog.h>
 #endif
 
 @implementation DuoRDPConnectionOptions
@@ -203,6 +207,51 @@ static BOOL duo_desktop_resize(rdpContext *context) {
     return TRUE;
 }
 
+static std::mutex gLastWLogErrorMutex;
+static NSString *gLastWLogError = nil;
+
+static BOOL duo_wlog_message(const wLogMessage *msg) {
+    if (!msg || !msg->TextString) return TRUE;
+    if (msg->Level >= WLOG_ERROR) {
+        NSString *line = [NSString stringWithFormat:@"[%s] %s",
+                          msg->PrefixString ? msg->PrefixString : "freerdp",
+                          msg->TextString];
+        std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+        gLastWLogError = line;
+    }
+    return TRUE;
+}
+
+static void duo_init_freerdp_once(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        freerdp_register_addin_provider(freerdp_channels_load_static_addin_entry, 0);
+
+        wLog *root = WLog_GetRoot();
+        if (root) {
+            WLog_SetLogLevel(root, WLOG_WARN);
+            if (WLog_SetLogAppenderType(root, WLOG_APPENDER_CALLBACK)) {
+                wLogAppender *appender = WLog_GetLogAppender(root);
+                if (appender) {
+                    static wLogCallbacks callbacks = { 0 };
+                    callbacks.message = duo_wlog_message;
+                    WLog_ConfigureAppender(appender, "callbacks", &callbacks);
+                }
+            }
+        }
+    });
+}
+
+static NSString *duo_take_last_wlog_error(void) {
+    std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+    return gLastWLogError;
+}
+
+static void duo_clear_last_wlog_error(void) {
+    std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+    gLastWLogError = nil;
+}
+
 static void duo_on_channel_connected(void *context, const ChannelConnectedEventArgs *e) {
     if (!context || !e || !e->name) return;
     DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(context);
@@ -221,6 +270,8 @@ static void duo_on_channel_connected(void *context, const ChannelConnectedEventA
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         ctx->cliprdr = static_cast<CliprdrClientContext *>(e->pInterface);
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: CLIPRDR (Clipboard)"];
+    } else {
+        freerdp_client_OnChannelConnectedEventHandler(context, e);
     }
 }
 
@@ -238,14 +289,20 @@ static void duo_on_channel_disconnected(void *context, const ChannelDisconnected
         ctx->rdpei = nullptr;
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         ctx->cliprdr = nullptr;
+    } else {
+        freerdp_client_OnChannelDisconnectedEventHandler(context, e);
     }
 }
 
 static BOOL duo_pre_connect(freerdp *instance) {
-    if (!instance || !instance->context || !instance->context->pubSub) return FALSE;
-    PubSub_SubscribeChannelConnected(instance->context->pubSub, duo_on_channel_connected);
-    PubSub_SubscribeChannelDisconnected(instance->context->pubSub, duo_on_channel_disconnected);
-    return freerdp_client_load_addins(instance->context->channels, instance->context->settings);
+    if (!instance || !instance->context || !instance->context->pubSub || !instance->context->settings) return FALSE;
+    rdpSettings *settings = instance->context->settings;
+    freerdp_settings_set_uint32(settings, FreeRDP_OsMajorType, OSMAJORTYPE_IOS);
+    freerdp_settings_set_uint32(settings, FreeRDP_OsMinorType, OSMINORTYPE_UNSPECIFIED);
+
+    if (PubSub_SubscribeChannelConnected(instance->context->pubSub, duo_on_channel_connected) < 0) return FALSE;
+    if (PubSub_SubscribeChannelDisconnected(instance->context->pubSub, duo_on_channel_disconnected) < 0) return FALSE;
+    return TRUE;
 }
 
 static BOOL duo_post_connect(freerdp *instance) {
@@ -371,6 +428,9 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         DuoRDPConnectionOptions *opts = self.currentOptions;
         if (!opts) return;
 
+        duo_init_freerdp_once();
+        duo_clear_last_wlog_error();
+
         [self emitLog:@"INFO" message:[NSString stringWithFormat:@"Connecting to %@:%u (%@)", opts.hostname, opts.port, opts.transportMode == DuoRDPTransportModeAutoUDP ? @"UDP+TCP" : @"TCP"]];
 
         freerdp *instance = freerdp_new();
@@ -382,6 +442,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         instance->PreConnect = duo_pre_connect;
         instance->PostConnect = duo_post_connect;
         instance->PostDisconnect = duo_post_disconnect;
+        instance->LoadChannels = freerdp_client_load_channels;
         instance->VerifyCertificateEx = duo_verify_certificate_ex;
         instance->VerifyChangedCertificateEx = duo_verify_changed_certificate_ex;
         instance->ContextSize = sizeof(DuoRDPContext);
@@ -397,16 +458,34 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         _instance = instance;
 
         rdpSettings *settings = instance->context->settings;
+
+        // Ensure writable sandbox paths for FreeRDP 3.x config/cert cache
+        NSString *cacheDir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject
+                              stringByAppendingPathComponent:@"freerdp"];
+        if (cacheDir.length > 0) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+            freerdp_settings_set_string(settings, FreeRDP_ConfigPath, cacheDir.UTF8String);
+        }
+        freerdp_settings_set_string(settings, FreeRDP_HomePath, NSHomeDirectory().UTF8String);
+
+        uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(4096, opts.desktopWidth));
+        safeW &= ~1u; // FreeRDP requires even desktop width
+        uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(4096, opts.desktopHeight));
+
         freerdp_settings_set_string(settings, FreeRDP_ServerHostname, opts.hostname.UTF8String);
         freerdp_settings_set_uint32(settings, FreeRDP_ServerPort, opts.port);
-        freerdp_settings_set_string(settings, FreeRDP_Username, opts.username.UTF8String);
-        freerdp_settings_set_string(settings, FreeRDP_Password, opts.password.UTF8String);
+        if (opts.username.length > 0) {
+            freerdp_settings_set_string(settings, FreeRDP_Username, opts.username.UTF8String);
+        }
+        if (opts.password.length > 0) {
+            freerdp_settings_set_string(settings, FreeRDP_Password, opts.password.UTF8String);
+        }
         if (opts.domain.length > 0) {
             freerdp_settings_set_string(settings, FreeRDP_Domain, opts.domain.UTF8String);
         }
         freerdp_settings_set_string(settings, FreeRDP_ClientHostname, "iPhone-Duo");
-        freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, opts.desktopWidth);
-        freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, opts.desktopHeight);
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopWidth, safeW);
+        freerdp_settings_set_uint32(settings, FreeRDP_DesktopHeight, safeH);
         freerdp_settings_set_uint32(settings, FreeRDP_ColorDepth, 32);
 
         // Modern graphics pipeline + Apple VideoToolbox H.264 / AVC444
@@ -415,12 +494,14 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         freerdp_settings_set_bool(settings, FreeRDP_RemoteFxCodec, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_FastPathOutput, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_FastPathInput, TRUE);
+        freerdp_settings_set_bool(settings, FreeRDP_FrameMarkerCommandEnabled, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_UnicodeInput, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_NetworkAutoDetect, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_AutoReconnectionEnabled, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, opts.enableClipboard ? TRUE : FALSE);
-        freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, opts.enableAudio ? TRUE : FALSE);
+        // AudioPlayback disabled until iOS CoreAudio rdpsnd backend is bundled
+        freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_MultiTouchInput, opts.enableMultiTouch ? TRUE : FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
 
@@ -453,8 +534,10 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         if (!freerdp_connect(instance)) {
             const UINT32 err = freerdp_get_last_error(instance->context);
-            NSString *msg = [NSString stringWithFormat:@"连接失败 (0x%08X): %s",
-                             err, freerdp_get_last_error_string(err)];
+            NSString *detail = duo_take_last_wlog_error();
+            NSString *msg = detail.length > 0
+                ? [NSString stringWithFormat:@"连接失败 (0x%08X): %s\n%@", err, freerdp_get_last_error_string(err), detail]
+                : [NSString stringWithFormat:@"连接失败 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
             [self emitLog:@"ERROR" message:msg];
             freerdp_context_free(instance);
             freerdp_free(instance);
