@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// Unified laptop C-deck surface combining:
-/// 1. Full-size 5-row (65%) or 6-row physical hardware keyboard with H1 modifier ergonomics
-///    (single-tap sticky highlight + 240ms rigid-detent continuous hold + Fn dynamic legends).
+/// 1. Full-size 5-row (65%) physical hardware keyboard with H1 modifier ergonomics
+///    (single-tap sticky highlight + 240ms rigid-detent continuous hold + dynamic Shift/Caps/Fn legends).
 /// 2. Seamless gesture-driven morph into a genuine laptop precision trackpad:
 ///    - Single-finger glide (> 13pt) hides the keyboard into a matte glass trackpad and moves the cursor.
 ///    - Two-finger co-directional drag hides the keyboard and performs smooth laptop vertical/horizontal scroll.
@@ -41,8 +41,7 @@ public struct UnifiedLaptopDeckSurface: UIViewRepresentable {
     public func updateUIView(_ uiView: UnifiedLaptopDeckUIView, context: Context) {
         uiView.sync(
             osKind: keyboard.activeOS,
-            density: keyboard.density,
-            rows: keyboard.layout.makeRows(density: keyboard.density),
+            rows: keyboard.layout.makeRows(),
             modifierPhases: keyboard.hardwareModifierPhases,
             fnPhase: keyboard.fnPhase,
             capsLockOn: keyboard.capsLockIndicator,
@@ -186,8 +185,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
         keycapCanvasView.configure(
             osKind: keyboard.activeOS,
-            density: keyboard.density,
-            rows: keyboard.layout.makeRows(density: keyboard.density),
+            rows: keyboard.layout.makeRows(),
             modifierPhases: keyboard.hardwareModifierPhases,
             fnPhase: keyboard.fnPhase,
             capsLockOn: keyboard.capsLockIndicator
@@ -222,7 +220,6 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
     public func sync(
         osKind: RemoteKeyboardOS,
-        density: KeyboardLayoutDensity,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
@@ -241,7 +238,6 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
         let layoutChanged = keycapCanvasView.sync(
             osKind: osKind,
-            density: density,
             rows: rows,
             modifierPhases: modifierPhases,
             fnPhase: fnPhase,
@@ -942,17 +938,21 @@ private final class KeycapCanvasView: UIView {
     private struct KeySlot {
         let cap: KeyCap
         let frame: CGRect
-        let isCompactHeight: Bool
     }
 
     private var currentOS: RemoteKeyboardOS = .windows
-    private var currentDensity: KeyboardLayoutDensity = .compact
     private var rows: [KeyboardRow] = []
     private var slots: [KeySlot] = []
     private var pressedKeyIDs: Set<String> = []
     private var modifierPhases: [String: HardwareModifierPhase] = [:]
     private var fnPhase: HardwareModifierPhase = .off
     private var capsLockOn: Bool = false
+
+    private var isShiftActive: Bool {
+        modifierPhases.contains { key, phase in
+            phase.isActive && key.localizedCaseInsensitiveContains("shift")
+        }
+    }
 
     private let keyGap: CGFloat = 4.0
     private let rowGap: CGFloat = 4.5
@@ -981,14 +981,12 @@ private final class KeycapCanvasView: UIView {
 
     func configure(
         osKind: RemoteKeyboardOS,
-        density: KeyboardLayoutDensity,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
         capsLockOn: Bool
     ) {
         self.currentOS = osKind
-        self.currentDensity = density
         self.rows = rows
         self.modifierPhases = modifierPhases
         self.fnPhase = fnPhase
@@ -997,10 +995,9 @@ private final class KeycapCanvasView: UIView {
         setNeedsDisplay()
     }
 
-    /// Returns true if OS or density changed (signaling caller to flush active touches).
+    /// Returns true if OS layout changed (signaling caller to flush active touches).
     func sync(
         osKind: RemoteKeyboardOS,
-        density: KeyboardLayoutDensity,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
@@ -1009,9 +1006,8 @@ private final class KeycapCanvasView: UIView {
         var layoutChanged = false
         var needsRedraw = false
 
-        if osKind != currentOS || density != currentDensity {
+        if osKind != currentOS {
             currentOS = osKind
-            currentDensity = density
             self.rows = rows
             layoutChanged = true
             needsRedraw = true
@@ -1094,37 +1090,19 @@ private final class KeycapCanvasView: UIView {
         let totalHeightWeight = rows.reduce(CGFloat(0)) { $0 + $1.heightWeight }
 
         var y = edgeInsetV
-        for (rowIndex, row) in rows.enumerated() {
+        for row in rows {
             let rowH = usableH * (row.heightWeight / max(0.01, totalHeightWeight))
             let totalWidthWeight = row.items.reduce(CGFloat(0)) { $0 + $1.widthWeight }
             let totalItemGap = keyGap * CGFloat(max(0, row.items.count - 1))
             let availW = max(1, usableW - totalItemGap)
-            let compactRow = (currentDensity == .full && rowIndex == 0)
 
             var x = edgeInsetH
-            for item in row.items {
-                let itemW = availW * (item.widthWeight / max(0.01, totalWidthWeight))
-                switch item {
-                case let .single(cap):
-                    slots.append(KeySlot(
-                        cap: cap,
-                        frame: CGRect(x: x, y: y, width: itemW, height: rowH),
-                        isCompactHeight: compactRow
-                    ))
-                case let .stacked(top, bottom, _):
-                    let innerGap: CGFloat = 2.0
-                    let halfH = max(8, (rowH - innerGap) * 0.5)
-                    slots.append(KeySlot(
-                        cap: top,
-                        frame: CGRect(x: x, y: y, width: itemW, height: halfH),
-                        isCompactHeight: true
-                    ))
-                    slots.append(KeySlot(
-                        cap: bottom,
-                        frame: CGRect(x: x, y: y + halfH + innerGap, width: itemW, height: halfH),
-                        isCompactHeight: true
-                    ))
-                }
+            for cap in row.items {
+                let itemW = availW * (cap.widthWeight / max(0.01, totalWidthWeight))
+                slots.append(KeySlot(
+                    cap: cap,
+                    frame: CGRect(x: x, y: y, width: itemW, height: rowH)
+                ))
                 x += itemW + keyGap
             }
             y += rowH + rowGap
@@ -1133,6 +1111,7 @@ private final class KeycapCanvasView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        let shiftOn = isShiftActive
 
         for slot in slots {
             let cap = slot.cap
@@ -1143,8 +1122,7 @@ private final class KeycapCanvasView: UIView {
                 : .off
             let isCharKey = cap.role == .character
 
-            let cornerRadius: CGFloat = slot.isCompactHeight ? 5.0 : 7.0
-            let path = UIBezierPath(roundedRect: frame, cornerRadius: cornerRadius)
+            let path = UIBezierPath(roundedRect: frame, cornerRadius: 7.0)
 
             let fill: UIColor
             if modPhase == .holding {
@@ -1185,30 +1163,42 @@ private final class KeycapCanvasView: UIView {
                 UIBezierPath(ovalIn: dotRect).fill()
             }
 
-            drawLegend(for: slot, isHighlighted: isPressed || modPhase.isActive)
+            drawLegend(for: slot, isHighlighted: isPressed || modPhase.isActive, shiftActive: shiftOn)
         }
     }
 
-    private func drawLegend(for slot: KeySlot, isHighlighted: Bool) {
+    private func drawLegend(for slot: KeySlot, isHighlighted: Bool, shiftActive: Bool) {
         let cap = slot.cap
         let frame = slot.frame
         let primaryColor = isHighlighted ? UIColor.white : UIColor.white.withAlphaComponent(0.92)
-        let secondaryColor = UIColor.white.withAlphaComponent(isHighlighted ? 0.85 : 0.44)
+        let secondaryColor = UIColor.white.withAlphaComponent(isHighlighted ? 0.85 : 0.42)
+        let fnSubColor = UIColor.white.withAlphaComponent(isHighlighted ? 0.65 : 0.34)
 
+        // 1. Active Fn layer: highlight every Fn-mapped key centered in crisp cyan
         if fnPhase.isActive, let fnLabel = cap.fnLabel {
-            let fontSize: CGFloat = slot.isCompactHeight ? 10.0 : 12.0
-            drawCenteredText(fnLabel, in: frame, font: .systemFont(ofSize: fontSize, weight: .semibold), color: UIColor.systemCyan)
+            drawCenteredText(
+                fnLabel,
+                in: frame,
+                font: .systemFont(ofSize: 12.5, weight: .semibold),
+                color: UIColor.systemCyan
+            )
             return
         }
 
+        // 2. Symbol/icon keys (arrows, Tab, Backspace, Return, Shift, Win)
         if let sym = cap.symbolName {
-            let pointSize: CGFloat = slot.isCompactHeight ? 11.5 : (cap.role == .navigation ? 13.0 : 14.5)
+            let hasFnSub = (cap.fnLabel != nil)
+            if let fnLabel = cap.fnLabel {
+                drawTopRightSubText(fnLabel, in: frame, fontSize: 8.0, color: fnSubColor)
+            }
+            let pointSize: CGFloat = (cap.role == .navigation ? 13.0 : 14.5)
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
             if let image = UIImage(systemName: sym, withConfiguration: config)?.withTintColor(primaryColor, renderingMode: .alwaysOriginal) {
                 let sz = image.size
+                let yOffset: CGFloat = hasFnSub ? 4.5 : 0
                 let drawRect = CGRect(
                     x: frame.midX - sz.width * 0.5,
-                    y: frame.midY - sz.height * 0.5,
+                    y: frame.midY - sz.height * 0.5 + yOffset,
                     width: sz.width,
                     height: sz.height
                 )
@@ -1217,39 +1207,91 @@ private final class KeycapCanvasView: UIView {
             }
         }
 
+        // 3. Dual-character keys (1/! .. =/+, [/{, ]/}, \/|, ;/:, '/", ,/<, ./>, //?)
         if let shiftLabel = cap.shiftLabel {
-            let shiftFont = UIFont.systemFont(ofSize: 10.0, weight: .medium)
-            let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: secondaryColor]
-            let shiftNS = shiftLabel as NSString
-            let shiftSize = shiftNS.size(withAttributes: shiftAttrs)
-            shiftNS.draw(
-                at: CGPoint(x: frame.minX + 6.0, y: frame.minY + 4.0),
-                withAttributes: shiftAttrs
-            )
+            if shiftActive {
+                // Shift active -> flip visual hierarchy: triggered symbol shines bright & centered, base retreats dim top-left
+                let dimBaseColor = UIColor.white.withAlphaComponent(0.28)
+                let baseFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+                let baseAttrs: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: dimBaseColor]
+                let baseNS = cap.label as NSString
+                let baseSize = baseNS.size(withAttributes: baseAttrs)
+                baseNS.draw(
+                    at: CGPoint(x: frame.minX + 5.5, y: frame.minY + 3.5),
+                    withAttributes: baseAttrs
+                )
 
-            let mainFont = UIFont.systemFont(ofSize: 15.0, weight: .medium)
-            let mainAttrs: [NSAttributedString.Key: Any] = [.font: mainFont, .foregroundColor: primaryColor]
-            let mainNS = cap.label as NSString
-            let mainSize = mainNS.size(withAttributes: mainAttrs)
-            let mainY = max(frame.minY + shiftSize.height + 1, frame.maxY - mainSize.height - 5.0)
-            mainNS.draw(
-                at: CGPoint(x: frame.midX - mainSize.width * 0.5 + 2, y: mainY),
-                withAttributes: mainAttrs
-            )
+                let activeFont = UIFont.systemFont(ofSize: 16.5, weight: .semibold)
+                let activeAttrs: [NSAttributedString.Key: Any] = [.font: activeFont, .foregroundColor: UIColor.white]
+                let activeNS = shiftLabel as NSString
+                let activeSize = activeNS.size(withAttributes: activeAttrs)
+                let activeY = max(frame.minY + baseSize.height + 1, frame.maxY - activeSize.height - 5.0)
+                activeNS.draw(
+                    at: CGPoint(x: frame.midX - activeSize.width * 0.5 + 1.5, y: activeY),
+                    withAttributes: activeAttrs
+                )
+            } else {
+                // Normal state -> Shift symbol top-left (gray), Fn sub-label top-right (subtle gray), base char center-bottom
+                let shiftFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+                let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: secondaryColor]
+                let shiftNS = shiftLabel as NSString
+                let shiftSize = shiftNS.size(withAttributes: shiftAttrs)
+                shiftNS.draw(
+                    at: CGPoint(x: frame.minX + 5.5, y: frame.minY + 3.5),
+                    withAttributes: shiftAttrs
+                )
+
+                if let fnLabel = cap.fnLabel {
+                    drawTopRightSubText(fnLabel, in: frame, fontSize: 8.5, color: fnSubColor)
+                }
+
+                let mainFont = UIFont.systemFont(ofSize: 15.5, weight: .medium)
+                let mainAttrs: [NSAttributedString.Key: Any] = [.font: mainFont, .foregroundColor: primaryColor]
+                let mainNS = cap.label as NSString
+                let mainSize = mainNS.size(withAttributes: mainAttrs)
+                let mainY = max(frame.minY + shiftSize.height + 1, frame.maxY - mainSize.height - 5.0)
+                mainNS.draw(
+                    at: CGPoint(x: frame.midX - mainSize.width * 0.5 + 1.0, y: mainY),
+                    withAttributes: mainAttrs
+                )
+            }
             return
         }
 
-        guard !cap.label.isEmpty else { return }
-        let fontSize: CGFloat
-        if slot.isCompactHeight {
-            fontSize = 11.0
-        } else if cap.role == .character {
-            fontSize = 16.0
-        } else {
-            fontSize = 12.0
+        // 4. 26 ASCII letter keys -> dynamic lowercase / uppercase following Shift XOR CapsLock
+        if cap.isSingleASCIILetter {
+            let uppercase = (shiftActive != capsLockOn)
+            let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
+            let font = UIFont.systemFont(ofSize: uppercase ? 16.5 : 16.0, weight: uppercase ? .semibold : .medium)
+            let color = (uppercase || isHighlighted) ? UIColor.white : UIColor.white.withAlphaComponent(0.90)
+            drawCenteredText(display, in: frame, font: font, color: color)
+            return
         }
-        let weight: UIFont.Weight = cap.role == .character ? .medium : .semibold
+
+        // 5. Special text keys (Esc with `~, Del with Ins, Caps, Ctrl, Alt, Fn)
+        guard !cap.label.isEmpty else { return }
+        if let fnLabel = cap.fnLabel {
+            drawTopRightSubText(fnLabel, in: frame, fontSize: 8.5, color: fnSubColor)
+            let shiftedFrame = frame.offsetBy(dx: 0, dy: 4.5)
+            drawCenteredText(cap.label, in: shiftedFrame, font: .systemFont(ofSize: 12.0, weight: .semibold), color: primaryColor)
+            return
+        }
+
+        let fontSize: CGFloat = (cap.role == .character) ? 16.0 : 12.0
+        let weight: UIFont.Weight = (cap.role == .character) ? .medium : .semibold
         drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: fontSize, weight: weight), color: primaryColor)
+    }
+
+    private func drawTopRightSubText(_ text: String, in frame: CGRect, fontSize: CGFloat, color: UIColor) {
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .medium)
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        let ns = text as NSString
+        let size = ns.size(withAttributes: attrs)
+        let origin = CGPoint(
+            x: max(frame.minX + 3, frame.maxX - size.width - 4.5),
+            y: frame.minY + 3.5
+        )
+        ns.draw(at: origin, withAttributes: attrs)
     }
 
     private func drawCenteredText(_ text: String, in frame: CGRect, font: UIFont, color: UIColor) {

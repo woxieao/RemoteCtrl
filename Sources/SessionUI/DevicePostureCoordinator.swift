@@ -17,9 +17,8 @@ public final class DevicePostureCoordinator {
     public private(set) var cachedHorizontalHingeGap: CGFloat = 0
     public private(set) var keyboardHeight: CGFloat = 0
 
-    /// User-toggled bottom drawer on standard non-foldable iPhones or flat displays.
+    /// User-toggled bottom input deck on flat displays, outer screen, or standard iPhones.
     public var consoleDrawerExpanded: Bool = false
-    public var manualLaptopModeOverride: Bool = false
 
     public private(set) var layoutProfile: AdaptiveLayoutProfile = AdaptiveLayoutProfile(
         formFactor: .phoneStandardPortrait,
@@ -108,8 +107,9 @@ public final class DevicePostureCoordinator {
         recomputeLayout()
     }
 
-    public func setManualLaptopOverride(_ enabled: Bool) {
-        manualLaptopModeOverride = enabled
+    public func setConsoleDrawerExpanded(_ expanded: Bool) {
+        guard consoleDrawerExpanded != expanded else { return }
+        consoleDrawerExpanded = expanded
         recomputeLayout()
     }
 
@@ -122,8 +122,7 @@ public final class DevicePostureCoordinator {
             hingeStatus: hingeStatus,
             activeDivisionRegions: divisionRegions,
             keyboardHeight: keyboardHeight,
-            consoleDrawerExpanded: consoleDrawerExpanded,
-            manualLaptopSplit: manualLaptopModeOverride
+            consoleDrawerExpanded: consoleDrawerExpanded
         )
         if next != layoutProfile {
             if next.formFactor != layoutProfile.formFactor || next.consolePlacement != layoutProfile.consolePlacement {

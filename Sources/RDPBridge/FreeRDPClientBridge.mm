@@ -36,6 +36,10 @@ struct DuoRDPContext {
     RdpeiClientContext *rdpei;
     RdpgfxClientContext *gfx;
     CliprdrClientContext *cliprdr;
+    bool hasPendingResize;
+    uint32_t pendingResizeWidth;
+    uint32_t pendingResizeHeight;
+    uint32_t pendingResizeScale;
 };
 
 struct DuoPointer {
@@ -304,6 +308,27 @@ static void duo_clear_last_wlog_error(void) {
     gLastWLogError = nil;
 }
 
+static void duo_send_monitor_layout(DuoRDPContext *ctx, uint32_t width, uint32_t height, uint32_t scaleFactor) {
+    if (!ctx || !ctx->disp || !ctx->disp->SendMonitorLayout) return;
+    uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, width)) & ~3u;
+    uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, height)) & ~3u;
+    uint32_t scale = std::max<uint32_t>(100, std::min<uint32_t>(200, scaleFactor));
+    DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
+    layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
+    layout.Left = 0;
+    layout.Top = 0;
+    layout.Width = safeW;
+    layout.Height = safeH;
+    // Per [MS-RDPEDISP]: PhysicalWidth/Height are in millimeters (0 = auto),
+    // and Orientation is 0° rotation (ORIENTATION_LANDSCAPE) even when Height > Width.
+    layout.PhysicalWidth = 0;
+    layout.PhysicalHeight = 0;
+    layout.Orientation = ORIENTATION_LANDSCAPE;
+    layout.DesktopScaleFactor = scale;
+    layout.DeviceScaleFactor = 100;
+    ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
+}
+
 static void duo_on_channel_connected(void *context, const ChannelConnectedEventArgs *e) {
     if (!context || !e || !e->name) return;
     DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(context);
@@ -316,6 +341,17 @@ static void duo_on_channel_connected(void *context, const ChannelConnectedEventA
     } else if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0) {
         ctx->disp = static_cast<DispClientContext *>(e->pInterface);
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: DISP (动态自适应分辨率已就绪)"];
+        if (ctx->hasPendingResize && ctx->disp && ctx->disp->SendMonitorLayout) {
+            uint32_t pw = ctx->pendingResizeWidth;
+            uint32_t ph = ctx->pendingResizeHeight;
+            uint32_t ps = ctx->pendingResizeScale;
+            ctx->hasPendingResize = false;
+            duo_send_monitor_layout(ctx, pw, ph, ps);
+            [ctx->bridge emitLog:@"INFO" message:[NSString stringWithFormat:@"DISP 就绪 -> 补发挂起自适应分辨率 %ux%u @%u%%", pw, ph, ps]];
+        }
+        if (ctx->bridge && ctx->bridge.delegate) {
+            [ctx->bridge.delegate bridgeDidReadyDynamicDisplay];
+        }
     } else if (strcmp(e->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
         ctx->rdpei = static_cast<RdpeiClientContext *>(e->pInterface);
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: RDPEI (Native Multi-Touch)"];
@@ -531,23 +567,14 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 break;
             case DuoInputKind::Resize:
                 if (ctx->disp && ctx->disp->SendMonitorLayout) {
-                    uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, cmd.width)) & ~3u;
-                    uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, cmd.height)) & ~3u;
-                    uint32_t scale = std::max<uint32_t>(100, std::min<uint32_t>(200, cmd.scaleFactor));
-                    DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
-                    layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
-                    layout.Left = 0;
-                    layout.Top = 0;
-                    layout.Width = safeW;
-                    layout.Height = safeH;
-                    // Per [MS-RDPEDISP]: PhysicalWidth/Height are in millimeters (0 = auto),
-                    // and Orientation is 0° rotation (ORIENTATION_LANDSCAPE) even when Height > Width.
-                    layout.PhysicalWidth = 0;
-                    layout.PhysicalHeight = 0;
-                    layout.Orientation = ORIENTATION_LANDSCAPE;
-                    layout.DesktopScaleFactor = scale;
-                    layout.DeviceScaleFactor = 100;
-                    ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
+                    ctx->hasPendingResize = false;
+                    duo_send_monitor_layout(ctx, cmd.width, cmd.height, cmd.scaleFactor);
+                } else {
+                    ctx->hasPendingResize = true;
+                    ctx->pendingResizeWidth = cmd.width;
+                    ctx->pendingResizeHeight = cmd.height;
+                    ctx->pendingResizeScale = cmd.scaleFactor;
+                    [self emitLog:@"INFO" message:[NSString stringWithFormat:@"DISP 尚未就绪，暂存分辨率 %ux%u 等待通道连接后补发", cmd.width, cmd.height]];
                 }
                 break;
             case DuoInputKind::TouchBegin:

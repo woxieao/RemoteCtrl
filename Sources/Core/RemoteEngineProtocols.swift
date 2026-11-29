@@ -144,6 +144,7 @@ public protocol RemoteSessionEngine: AnyObject, Sendable {
 
 public enum GraphicalSessionEvent: Sendable {
     case connected(width: Int, height: Int, transportSummary: String)
+    case dynamicDisplayReady
     case disconnected(error: String?)
     case frame(GraphicalFramePacket)
     case pointerShape(GraphicalPointerPacket)

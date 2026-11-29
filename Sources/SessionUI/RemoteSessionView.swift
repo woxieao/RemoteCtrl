@@ -108,7 +108,6 @@ public struct RemoteSessionView: View {
         .ignoresSafeArea(.all)
         .ignoresSafeArea(.keyboard)
         .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
         .defersSystemGestures(on: .all)
         .modifier(OptionalHingeObserverModifier(posture: session.posture))
         .onChange(of: session.posture.layoutProfile) { _, newProfile in
@@ -286,11 +285,11 @@ public struct RemoteSessionView: View {
             }
 
             pillButton(
-                symbol: "laptopcomputer",
+                symbol: "keyboard",
                 active: false,
-                label: "笔记本键盘"
+                label: "展开键鼠面板"
             ) {
-                session.deck.showUnifiedDeck()
+                session.deck.showUnifiedDeck(lockTrackpad: false)
                 session.posture.toggleConsoleDrawer()
             }
 
@@ -308,14 +307,6 @@ public struct RemoteSessionView: View {
                         session.resetViewportOverview()
                     } label: {
                         Label("还原 100% 画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
-                    }
-                }
-                Picker("键盘布局", selection: Binding(
-                    get: { session.keyboard.density },
-                    set: { session.keyboard.setDensity($0) }
-                )) {
-                    ForEach(KeyboardLayoutDensity.allCases) { density in
-                        Text(density.displayTitle).tag(density)
                     }
                 }
                 Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {

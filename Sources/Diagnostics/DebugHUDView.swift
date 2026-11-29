@@ -49,9 +49,9 @@ public struct DebugHUDView: View {
                 }
             }
 
-            Toggle("强制上下分屏控制台", isOn: Binding(
-                get: { posture.manualLaptopModeOverride },
-                set: { posture.setManualLaptopOverride($0) }
+            Toggle("展开底部键鼠面板", isOn: Binding(
+                get: { posture.consoleDrawerExpanded },
+                set: { posture.setConsoleDrawerExpanded($0) }
             ))
             .font(.caption)
 

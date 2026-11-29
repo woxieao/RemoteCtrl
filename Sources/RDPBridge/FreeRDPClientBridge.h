@@ -32,6 +32,7 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 
 @protocol FreeRDPClientBridgeDelegate <NSObject>
 - (void)bridgeDidConnectWithWidth:(int32_t)width height:(int32_t)height transportSummary:(NSString *)transportSummary;
+- (void)bridgeDidReadyDynamicDisplay;
 - (void)bridgeDidDisconnectWithError:(nullable NSString *)errorMessage;
 - (void)bridgeDidReceiveFrameBGRA:(NSData *)bgraData
                             width:(int32_t)width

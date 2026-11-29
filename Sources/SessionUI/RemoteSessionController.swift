@@ -4,7 +4,7 @@ import Observation
 import UIKit
 
 /// Single coordination root for an active remote session.
-/// Owns connection lifecycle, automatic reconnection, DPI-locked viewport sizing,
+/// Owns connection lifecycle, automatic reconnection, Desired-vs-Actual display resolution convergence,
 /// Dynamic Island Live Activity, network monitoring, event routing, and input controllers.
 @MainActor
 @Observable
@@ -32,18 +32,13 @@ public final class RemoteSessionController {
     public private(set) var statusMessage: String = "正在连接..."
     public private(set) var transportSummary: String = "连接中"
 
+    private let displayReconciler = DisplayViewportReconciler()
     private let netWatcher = NetworkPathWatcher()
     private let liveActivity = SessionLiveActivityManager()
     private var activeEndpointIndex: Int = 0
     private var userInitiatedDisconnect: Bool = false
     private var hasEverConnected: Bool = false
     private var hasStartedInitialConnect: Bool = false
-    private var lastViewportSize: CGSize = .zero
-    private var lastDisplayScale: CGFloat = 2.0
-    private var lastRequestedRemoteSize: CGSize = .zero
-    private var lastResizeSentAt: ContinuousClock.Instant?
-    private var lockedScaleFactor: UInt32?
-    private var resizeDebounceTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
 
     private let maxAutoReconnectAttempts = 6
@@ -70,6 +65,13 @@ public final class RemoteSessionController {
 
         if case let .graphical(graphEngine) = activeEngine {
             pointer.attach(engine: graphEngine)
+            displayReconciler.onDispatchResize = { target in
+                graphEngine.requestResize(
+                    width: target.width,
+                    height: target.height,
+                    scaleFactor: target.scaleFactor
+                )
+            }
         }
         keyboard.attach(engine: activeEngine)
 
@@ -80,73 +82,10 @@ public final class RemoteSessionController {
         HapticFeedback.prepareAll()
     }
 
-    // MARK: - Viewport Sizing (DPI-Locked Full-Fill Aspect Match)
+    // MARK: - Single-Source Viewport Sizing (Desired-vs-Actual Reconciler)
 
     public func updateViewportSize(_ size: CGSize, displayScale: CGFloat) {
-        guard size.width > 40, size.height > 40 else { return }
-        let changed = abs(size.width - lastViewportSize.width) > 4 || abs(size.height - lastViewportSize.height) > 4
-        lastViewportSize = size
-        lastDisplayScale = max(displayScale, 1.0)
-
-        if !hasStartedInitialConnect {
-            hasStartedInitialConnect = true
-            connectCandidate(at: 0)
-            return
-        }
-
-        if changed && isConnected {
-            scheduleDisplayResize(for: size, displayScale: lastDisplayScale)
-        }
-    }
-
-    /// Computes an even-dimension desktop resolution matching the exact aspect ratio of the visible viewport
-    /// while locking `scaleFactor` for the lifetime of the session so folding/unfolding never triggers slow DPI rebuilds.
-    private func computeMatchedResolution(for viewportSize: CGSize, displayScale: CGFloat) -> (width: UInt32, height: UInt32, scaleFactor: UInt32) {
-        guard viewportSize.width > 40, viewportSize.height > 40 else {
-            return (profile.desktopWidth, profile.desktopHeight, lockedScaleFactor ?? 150)
-        }
-
-        let scale: UInt32
-        if let locked = lockedScaleFactor {
-            scale = locked
-        } else {
-            // Lock DPI once per session: 150% on iPhone / Duo, 125% on full-size iPads
-            let initial: UInt32 = min(viewportSize.width, viewportSize.height) < 760 ? 150 : 125
-            lockedScaleFactor = initial
-            scale = initial
-        }
-
-        let effScale = min(displayScale, 2.0)
-        var rawW = viewportSize.width * effScale
-        var rawH = viewportSize.height * effScale
-
-        // Guarantee Windows-accepted minimum logical short edge (>= 600 logical px, e.g. 900 physical px at 150% DPI)
-        // so ultra-wide landscape splits (e.g. 951x334pt) scale proportionally to ~2562x900 instead of being rejected.
-        let minShortEdge = CGFloat(scale) / 100.0 * 600.0
-        let currentShort = min(rawW, rawH)
-        if currentShort < minShortEdge, currentShort > 0 {
-            let boost = minShortEdge / currentShort
-            rawW *= boost
-            rawH *= boost
-        }
-
-        let maxLongEdge: CGFloat = 3072
-        let minLongEdge: CGFloat = 1280
-        let longEdge = max(rawW, rawH)
-        if longEdge > maxLongEdge {
-            let factor = maxLongEdge / longEdge
-            rawW *= factor
-            rawH *= factor
-        } else if longEdge < minLongEdge {
-            let factor = minLongEdge / longEdge
-            rawW *= factor
-            rawH *= factor
-        }
-
-        // Align to 4-pixel boundaries so H.264 / AVC444 chroma planes never suffer odd-stride issues
-        let w = UInt32(max(640, min(3840, (Int(rawW.rounded()) / 4) * 4)))
-        let h = UInt32(max(480, min(2400, (Int(rawH.rounded()) / 4) * 4)))
-        return (w, h, scale)
+        displayReconciler.updateViewport(size: size, displayScale: displayScale)
     }
 
     // MARK: - Lifecycle, Live Activity & Auto-Reconnect
@@ -165,6 +104,7 @@ public final class RemoteSessionController {
         )
 
         if !hasStartedInitialConnect {
+            // Brief settle window so hinge/rotation geometry arrives before picking the initial connection resolution
             try? await Task.sleep(for: .milliseconds(120))
             if !hasStartedInitialConnect {
                 hasStartedInitialConnect = true
@@ -223,8 +163,7 @@ public final class RemoteSessionController {
         userInitiatedDisconnect = true
         reconnectTask?.cancel()
         reconnectTask = nil
-        resizeDebounceTask?.cancel()
-        resizeDebounceTask = nil
+        displayReconciler.markDisconnected()
         pointer.releaseAllButtons()
         keyboard.releaseAllKeys()
         posture.stopObservers()
@@ -239,41 +178,6 @@ public final class RemoteSessionController {
         HapticFeedback.modeSwitch()
     }
 
-    private func scheduleDisplayResize(for size: CGSize, displayScale: CGFloat) {
-        guard isConnected,
-              case let .graphical(graphEngine) = activeEngine,
-              graphEngine.capabilities.contains(.dynamicResize) else { return }
-
-        // Wait cleanly for fold/rotation transitions to settle, and space consecutive DISP PDUs >= 650ms apart
-        // so Windows DWM & RDPGFX never receive colliding back-to-back layout resets.
-        let baseDelayMs = posture.layoutProfile.isConsoleDocked ? 380 : 220
-        resizeDebounceTask?.cancel()
-        resizeDebounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(baseDelayMs))
-            guard !Task.isCancelled, isConnected else { return }
-
-            if let prev = lastResizeSentAt {
-                let elapsed = prev.duration(to: .now)
-                let minGap = Duration.milliseconds(650)
-                if elapsed < minGap {
-                    try? await Task.sleep(for: minGap - elapsed)
-                    guard !Task.isCancelled, isConnected else { return }
-                }
-            }
-
-            let target = computeMatchedResolution(for: lastViewportSize, displayScale: lastDisplayScale)
-            let targetCG = CGSize(width: CGFloat(target.width), height: CGFloat(target.height))
-            guard abs(targetCG.width - lastRequestedRemoteSize.width) > 8
-                    || abs(targetCG.height - lastRequestedRemoteSize.height) > 8 else { return }
-            lastRequestedRemoteSize = targetCG
-            lastResizeSentAt = .now
-            DiagnosticLog.shared.log(.info, category: "Display", "请求自适应分辨率 -> \(target.width)x\(target.height) @\(target.scaleFactor)%")
-            graphEngine.requestResize(width: target.width, height: target.height, scaleFactor: target.scaleFactor)
-        }
-    }
-
-    // MARK: - Event Handling
-
     private func connectCandidate(at index: Int) {
         let endpoints = profile.candidateEndpoints
         guard index < endpoints.count else {
@@ -281,8 +185,10 @@ public final class RemoteSessionController {
             return
         }
         let target = endpoints[index]
-        let matched = computeMatchedResolution(for: lastViewportSize, displayScale: lastDisplayScale)
-        lastRequestedRemoteSize = CGSize(width: CGFloat(matched.width), height: CGFloat(matched.height))
+        let matched = displayReconciler.initialConnectionTarget(
+            fallbackWidth: profile.desktopWidth,
+            fallbackHeight: profile.desktopHeight
+        )
 
         var effectiveProfile = profile
         effectiveProfile.desktopWidth = matched.width
@@ -319,9 +225,15 @@ public final class RemoteSessionController {
             DiagnosticLog.shared.log(.info, category: profile.protocolKind.shortTag, "已连接 \(width)x\(height) (\(transport))")
             liveActivity.update(isConnected: true, statusText: "已连接", transportLabel: transport)
 
-            if lastViewportSize.width > 40 {
-                scheduleDisplayResize(for: lastViewportSize, displayScale: lastDisplayScale)
-            }
+            let supportsResize = activeEngine.base.capabilities.contains(.dynamicResize)
+            displayReconciler.markConnected(
+                actualWidth: width,
+                actualHeight: height,
+                supportsDynamicResize: supportsResize
+            )
+
+        case .dynamicDisplayReady:
+            displayReconciler.markDynamicDisplayReady()
 
         case let .disconnected(error):
             handleDisconnect(error)
@@ -383,6 +295,7 @@ public final class RemoteSessionController {
     private func handleDisconnect(_ error: String?) {
         let wasConnected = isConnected
         isConnected = false
+        displayReconciler.markDisconnected()
         pointer.releaseAllButtons()
         keyboard.releaseAllKeys()
 
@@ -426,36 +339,35 @@ public final class RemoteSessionController {
             return
         }
 
+        let delay = reconnectDelays[min(reconnectAttempt, reconnectDelays.count - 1)]
         reconnectAttempt += 1
         isReconnecting = true
-        let delay = reconnectDelays[min(reconnectAttempt - 1, reconnectDelays.count - 1)]
+        statusMessage = "\(lastError)\n将在 \(delay)s 后自动重连 (\(reconnectAttempt)/\(maxAutoReconnectAttempts))..."
         DiagnosticLog.shared.log(.warn, category: "Reconnect", "将在 \(delay)s 后自动重连 (\(reconnectAttempt)/\(maxAutoReconnectAttempts))")
 
         reconnectTask?.cancel()
         reconnectTask = Task {
-            for remaining in stride(from: delay, through: 1, by: -1) {
-                guard !Task.isCancelled, !userInitiatedDisconnect else { return }
-                statusMessage = "\(lastError)\n\(remaining) 秒后自动重连 (\(reconnectAttempt)/\(maxAutoReconnectAttempts))..."
-                try? await Task.sleep(for: .seconds(1))
-            }
+            try? await Task.sleep(for: .seconds(delay))
             guard !Task.isCancelled, !userInitiatedDisconnect else { return }
             activeEndpointIndex = 0
             connectCandidate(at: 0)
         }
     }
 
-    private func isAuthenticationFailure(_ message: String) -> Bool {
-        let lower = message.lowercased()
-        return lower.contains("0x00020009")
-            || lower.contains("0x00020014")
-            || lower.contains("logon_failure")
-            || lower.contains("authentication_failed")
-            || lower.contains("密码验证失败")
-    }
-
     private func updateDesktopSize(width: Int, height: Int) {
-        let size = CGSize(width: max(1, width), height: max(1, height))
+        let size = CGSize(width: CGFloat(width), height: CGFloat(height))
         camera.desktopSize = size
         pointer.desktopSize = size
+        displayReconciler.updateActualServerSize(width: width, height: height)
+    }
+
+    private func isAuthenticationFailure(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("authentication")
+            || lower.contains("logon")
+            || lower.contains("password")
+            || lower.contains("credentials")
+            || lower.contains("0x00020009")
+            || lower.contains("0x00020014")
     }
 }

@@ -13,7 +13,6 @@ import Observation
 public final class KeyboardController {
     public private(set) var activeOS: RemoteKeyboardOS
     public private(set) var layout: BaseKeyboardLayout
-    public private(set) var density: KeyboardLayoutDensity = KeyboardLayoutDensity.loadSaved()
     public var activeLayer: KeyboardLayer = .primary
     public private(set) var modifierStates: [RemoteKeyDescriptor: ModifierLatchState] = [:]
 
@@ -45,6 +44,12 @@ public final class KeyboardController {
         fnPhase.isActive
     }
 
+    public var isHardwareShiftActive: Bool {
+        hardwareModifierPhases.contains { key, phase in
+            phase.isActive && key.localizedCaseInsensitiveContains("shift")
+        }
+    }
+
     public func attach(engine: ActiveSessionEngine?) {
         releaseAllKeys()
         self.engine = engine
@@ -57,18 +62,6 @@ public final class KeyboardController {
         layout = KeyboardLayoutFactory.make(for: os)
         activeLayer = .primary
         HapticFeedback.modeSwitch()
-    }
-
-    public func setDensity(_ next: KeyboardLayoutDensity) {
-        guard density != next else { return }
-        releaseAllKeys()
-        density = next
-        next.save()
-        HapticFeedback.modeSwitch()
-    }
-
-    public func toggleDensity() {
-        setDensity(density == .compact ? .full : .compact)
     }
 
     public func hardwareModifierPhase(for cap: KeyCap) -> HardwareModifierPhase {

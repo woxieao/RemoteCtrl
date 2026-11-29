@@ -122,6 +122,10 @@ extension FreeRDPGraphicalEngine: FreeRDPClientBridgeDelegate {
         continuation.yield(.connected(width: Int(width), height: Int(height), transportSummary: "RDP · \(transportSummary)"))
     }
 
+    public func bridgeDidReadyDynamicDisplay() {
+        continuation.yield(.dynamicDisplayReady)
+    }
+
     public func bridgeDidDisconnectWithError(_ errorMessage: String?) {
         continuation.yield(.disconnected(error: errorMessage))
     }

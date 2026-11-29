@@ -61,8 +61,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
         hingeStatus: DuoHingeStatus?,
         activeDivisionRegions: [CGRect],
         keyboardHeight: CGFloat,
-        consoleDrawerExpanded: Bool,
-        manualLaptopSplit: Bool
+        consoleDrawerExpanded: Bool
     ) -> AdaptiveLayoutProfile {
         let w = max(containerSize.width, 1)
         let h = max(containerSize.height, 1)
@@ -84,8 +83,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                     usesCompactToolbar: false
                 )
             case .closed:
-                let placement: ConsolePlacement = (consoleDrawerExpanded || manualLaptopSplit)
-                    ? .dockedBottomSplit : .floatingCompactPill
+                let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
                 return AdaptiveLayoutProfile(
                     formFactor: .foldableOuter,
                     consolePlacement: placement,
@@ -109,7 +107,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                         usesCompactToolbar: false
                     )
                 }
-                let placement: ConsolePlacement = manualLaptopSplit ? .dockedBottomSplit : .floatingCompactPill
+                let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
                 return AdaptiveLayoutProfile(
                     formFactor: .tabletFlat,
                     consolePlacement: placement,
@@ -117,7 +115,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                     safeAreaInsets: safeAreaInsets,
                     keyboardHeight: keyboardHeight,
                     recommendedFocusZoom: 1.8,
-                    bottomConsoleHeightRatio: 0.45,
+                    bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42,
                     usesCompactToolbar: false
                 )
             }
@@ -125,7 +123,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
 
         // 2. Large flat display (iPad / unfolded screen without hinge sensor)
         if horizontalSizeClass == .regular && verticalSizeClass == .regular && minSide >= 680 {
-            let placement: ConsolePlacement = manualLaptopSplit ? .dockedBottomSplit : .floatingCompactPill
+            let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
             return AdaptiveLayoutProfile(
                 formFactor: .tabletFlat,
                 consolePlacement: placement,
@@ -133,15 +131,14 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                 safeAreaInsets: safeAreaInsets,
                 keyboardHeight: keyboardHeight,
                 recommendedFocusZoom: 1.75,
-                bottomConsoleHeightRatio: 0.42,
+                bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42,
                 usesCompactToolbar: false
             )
         }
 
         // 3. Standard iPhone landscape (all sizes: SE, mini, 6.1", 6.3", Pro Max 6.9")
         if isLandscape {
-            let placement: ConsolePlacement = (consoleDrawerExpanded || manualLaptopSplit)
-                ? .dockedBottomSplit : .floatingCompactPill
+            let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
             return AdaptiveLayoutProfile(
                 formFactor: .phoneLandscape,
                 consolePlacement: placement,
@@ -156,8 +153,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
 
         // 4. Standard iPhone portrait (compact <= 380pt width e.g. SE/mini, standard > 380pt e.g. Pro/Pro Max)
         let isCompactPhone = minSide <= 380
-        let placement: ConsolePlacement = (consoleDrawerExpanded || manualLaptopSplit)
-            ? .dockedBottomSplit : .floatingCompactPill
+        let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
         return AdaptiveLayoutProfile(
             formFactor: isCompactPhone ? .phoneCompactPortrait : .phoneStandardPortrait,
             consolePlacement: placement,

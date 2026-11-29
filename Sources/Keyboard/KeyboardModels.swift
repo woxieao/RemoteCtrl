@@ -6,34 +6,6 @@ public enum KeyboardLayer: Sendable {
     case fn
 }
 
-public enum KeyboardLayoutDensity: String, CaseIterable, Sendable, Identifiable {
-    case compact
-    case full
-
-    public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .compact: "紧凑键盘（5 行）"
-        case .full: "完整键盘（6 行）"
-        }
-    }
-
-    private static let storageKey = "duordp.keyboard.layout.density"
-
-    public static func loadSaved() -> KeyboardLayoutDensity {
-        guard let raw = UserDefaults.standard.string(forKey: storageKey),
-              let saved = KeyboardLayoutDensity(rawValue: raw) else {
-            return .compact
-        }
-        return saved
-    }
-
-    public func save() {
-        UserDefaults.standard.set(rawValue, forKey: Self.storageKey)
-    }
-}
-
 public enum ModifierLatchState: Sendable {
     case off
     case oneShot
@@ -106,6 +78,13 @@ public struct KeyCap: Identifiable, Sendable {
         role == .modifier || role == .fnToggle
     }
 
+    public var isSingleASCIILetter: Bool {
+        guard role == .character, shiftLabel == nil, let ch = text?.first, text?.count == 1 else {
+            return false
+        }
+        return ch.isASCII && ch.isLetter
+    }
+
     public static func character(
         _ char: Character,
         label: String? = nil,
@@ -176,32 +155,12 @@ public struct KeyCap: Identifiable, Sendable {
     }
 }
 
-/// Supports standard single keycaps and genuine laptop half-height stacked arrow keys (↑ / ↓).
-public enum KeyboardRowItem: Identifiable, Sendable {
-    case single(KeyCap)
-    case stacked(top: KeyCap, bottom: KeyCap, widthWeight: CGFloat)
-
-    public var id: String {
-        switch self {
-        case let .single(cap): cap.id
-        case let .stacked(top, bottom, _): "stack-\(top.id)-\(bottom.id)"
-        }
-    }
-
-    public var widthWeight: CGFloat {
-        switch self {
-        case let .single(cap): cap.widthWeight
-        case let .stacked(_, _, w): w
-        }
-    }
-}
-
 public struct KeyboardRow: Identifiable, Sendable {
     public let id: String
     public let heightWeight: CGFloat
-    public let items: [KeyboardRowItem]
+    public let items: [KeyCap]
 
-    public init(id: String, heightWeight: CGFloat = 1.0, items: [KeyboardRowItem]) {
+    public init(id: String, heightWeight: CGFloat = 1.0, items: [KeyCap]) {
         self.id = id
         self.heightWeight = heightWeight
         self.items = items
