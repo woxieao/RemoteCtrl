@@ -12,14 +12,6 @@ private struct ViewportUniforms {
     var padding2: UInt32 = 0
 }
 
-private struct MetalDiffBounds {
-    var minX: UInt32
-    var minY: UInt32
-    var maxX: UInt32
-    var maxY: UInt32
-    var changedCount: UInt32
-}
-
 /// Thin Metal viewport bridge that renders remote frames at up to 120Hz (100% Aspect-Fit at scale 1.0)
 /// and delegates all pointer gestures to the shared `PointerController`.
 public struct MetalViewportView: UIViewRepresentable {
@@ -208,17 +200,14 @@ public struct MetalViewportView: UIViewRepresentable {
     }
 }
 
-/// Manages Metal textures, 120Hz frame rendering, and 1/4 downsampled GPU frame-diff computation.
+/// Manages Metal desktop & cursor textures and 120Hz frame rendering.
 @MainActor
 public final class MetalFrameCoordinator {
     public let device: MTLDevice?
     private let commandQueue: MTLCommandQueue?
     private var renderPipeline: MTLRenderPipelineState?
-    private var diffPipeline: MTLComputePipelineState?
-    private var diffBuffer: MTLBuffer?
 
     private var desktopTexture: MTLTexture?
-    private var previousDesktopTexture: MTLTexture?
     private var cursorTexture: MTLTexture?
     private var defaultCursorTexture: MTLTexture?
     private var cursorSize: CGSize = CGSize(width: 24, height: 24)
@@ -241,28 +230,17 @@ public final class MetalFrameCoordinator {
             desc.colorAttachments[0].pixelFormat = .bgra8Unorm
             self.renderPipeline = try? dev.makeRenderPipelineState(descriptor: desc)
 
-            if let diffFn = library.makeFunction(name: "frameDiffKernel") {
-                self.diffPipeline = try? dev.makeComputePipelineState(function: diffFn)
-            }
-            self.diffBuffer = dev.makeBuffer(length: MemoryLayout<MetalDiffBounds>.stride, options: .storageModeShared)
             self.defaultCursorTexture = Self.makeFallbackArrowTexture(device: dev)
             self.cursorTexture = self.defaultCursorTexture
             self.hasCursor = (self.defaultCursorTexture != nil)
         }
     }
 
-    public func uploadFrame(_ packet: GraphicalFramePacket, computeDiff: Bool) -> CGRect? {
-        guard let device, packet.width > 0, packet.height > 0 else { return nil }
+    public func uploadFrame(_ packet: GraphicalFramePacket) {
+        guard let device, packet.width > 0, packet.height > 0 else { return }
 
-        ensureTextures(width: packet.width, height: packet.height, device: device)
-        guard let currTex = desktopTexture, let prevTex = previousDesktopTexture else { return nil }
-
-        if computeDiff, let cmdBuf = commandQueue?.makeCommandBuffer(), let blit = cmdBuf.makeBlitCommandEncoder() {
-            blit.copy(from: currTex, to: prevTex)
-            blit.endEncoding()
-            cmdBuf.commit()
-            cmdBuf.waitUntilCompleted()
-        }
+        ensureTexture(width: packet.width, height: packet.height, device: device)
+        guard let currTex = desktopTexture else { return }
 
         packet.bgraData.withUnsafeBytes { raw in
             guard let ptr = raw.baseAddress else { return }
@@ -277,9 +255,6 @@ public final class MetalFrameCoordinator {
             frameCounter = 0
             fpsWindowStart = now
         }
-
-        guard computeDiff else { return nil }
-        return runDiffCompute(prev: prevTex, curr: currTex)
     }
 
     public func uploadPointer(_ packet: GraphicalPointerPacket) {
@@ -380,7 +355,7 @@ public final class MetalFrameCoordinator {
         cmd.commit()
     }
 
-    private func ensureTextures(width: Int, height: Int, device: MTLDevice) {
+    private func ensureTexture(width: Int, height: Int, device: MTLDevice) {
         if let existing = desktopTexture, existing.width == width, existing.height == height {
             return
         }
@@ -392,55 +367,6 @@ public final class MetalFrameCoordinator {
         )
         desc.usage = [.shaderRead]
         desktopTexture = device.makeTexture(descriptor: desc)
-        previousDesktopTexture = device.makeTexture(descriptor: desc)
-    }
-
-    private func runDiffCompute(prev: MTLTexture, curr: MTLTexture) -> CGRect? {
-        guard let diffPipeline, let diffBuffer, let cmd = commandQueue?.makeCommandBuffer(),
-              let enc = cmd.makeComputeCommandEncoder() else {
-            return nil
-        }
-
-        let ptr = diffBuffer.contents().bindMemory(to: MetalDiffBounds.self, capacity: 1)
-        ptr.pointee = MetalDiffBounds(
-            minX: UInt32.max,
-            minY: UInt32.max,
-            maxX: 0,
-            maxY: 0,
-            changedCount: 0
-        )
-
-        var strideVal: UInt32 = 4
-        let gridW = (curr.width + 3) / 4
-        let gridH = (curr.height + 3) / 4
-
-        enc.setComputePipelineState(diffPipeline)
-        enc.setTexture(prev, index: 0)
-        enc.setTexture(curr, index: 1)
-        enc.setBuffer(diffBuffer, offset: 0, index: 0)
-        enc.setBytes(&strideVal, length: MemoryLayout<UInt32>.stride, index: 1)
-
-        let tgSize = MTLSize(width: 16, height: 16, depth: 1)
-        let tgCount = MTLSize(
-            width: (gridW + tgSize.width - 1) / tgSize.width,
-            height: (gridH + tgSize.height - 1) / tgSize.height,
-            depth: 1
-        )
-        enc.dispatchThreadgroups(tgCount, threadsPerThreadgroup: tgSize)
-        enc.endEncoding()
-        cmd.commit()
-        cmd.waitUntilCompleted()
-
-        let result = ptr.pointee
-        guard result.changedCount > 0, result.maxX >= result.minX, result.maxY >= result.minY else {
-            return nil
-        }
-        return CGRect(
-            x: Int(result.minX),
-            y: Int(result.minY),
-            width: Int(result.maxX - result.minX + strideVal),
-            height: Int(result.maxY - result.minY + strideVal)
-        )
     }
 
     /// Generates a crisp 24x24 white arrow cursor with black outline so cursor is always visible on default/initial frames.

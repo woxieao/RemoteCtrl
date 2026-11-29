@@ -1,16 +1,14 @@
 import SwiftUI
 import UIKit
 
-/// Unified laptop C-deck surface combining:
-/// 1. Full-size 5-row (65%) physical hardware keyboard with H1 modifier ergonomics,
-///    dynamic Shift/Caps keycap states, and color-coded bottom-right cyan-tinted Fn sub-legends.
-/// 2. Three-tier visual luminance & zero-delay morph into a laptop precision trackpad:
-///    - `.ambient` (Default / 5s after typing / immediately after glide lift): 52% translucent backlit keycaps
-///      layered over the visible matte glass trackpad (light 9pt glide trigger, 0ms instant key taps).
-///    - `.typingFocused` (Immediately upon tapping any key): 100% crisp physical keycaps with 14pt anti-misfire
-///      glide threshold; smoothly fades back to `.ambient` after 5s of typing inactivity.
-///    - `.trackpadActive` (During glide/scroll/L-drag or when locked): 0% hidden keycaps, pure matte glass
-///      trackpad + live fingertip halo(s). Returns immediately on lift with zero artificial delay.
+/// Dual-mode laptop C-deck surface:
+/// - Keyboard Mode (`isTrackpadLocked == false`): Always 100% crisp full-brightness 5-row physical keyboard
+///   with H1 modifiers, dynamic Shift/Caps keycaps, bottom-right cyan Fn legends, plus seamless quick-glide
+///   convenience (sliding >= 14pt or two-finger scrolling temporarily morphs to trackpad and snaps right back
+///   to 100% crisp keyboard the instant fingers lift).
+/// - Trackpad Mode (`isTrackpadLocked == true`): 100% pure matte laptop glass trackpad with zero deadzone
+///   cursor tracking, single-finger tap left-click, double-tap, double-tap-hold drag, two-finger tap right-click,
+///   and two-finger natural scroll.
 public struct UnifiedLaptopDeckSurface: UIViewRepresentable {
     public let keyboard: KeyboardController
     public let pointer: PointerController
@@ -58,12 +56,10 @@ public struct UnifiedLaptopDeckSurface: UIViewRepresentable {
 @MainActor
 public final class UnifiedLaptopDeckUIView: UIView {
     private enum SurfacePresentation {
-        /// Translucent 52% backlit keycaps overlaid on matte trackpad glass (invites sliding; 9pt glide trigger).
-        case ambient
-        /// Crisp 100% illuminated keycaps while actively typing (14pt anti-misfire trigger; fades to ambient after 5s).
-        case typingFocused
-        /// Pure matte laptop trackpad (0% keycaps) during active glide/scroll/drag or when user locks trackpad mode.
-        case trackpadActive
+        /// Crisp 100% illuminated physical keyboard (never dimmed).
+        case keyboard
+        /// Pure matte laptop trackpad with live fingertip halo(s).
+        case trackpad
     }
 
     private enum GestureSession {
@@ -74,6 +70,10 @@ public final class UnifiedLaptopDeckUIView: UIView {
         case trackpadMove
         case trackpadTapHoldDrag
         case trackpadScroll
+        case trackpadPinchZoom
+        case trackpadThreeFingerPending
+        case trackpadThreeFingerWindowSwitch
+        case trackpadThreeFingerCommitted
     }
 
     private final class SurfaceTouch {
@@ -139,36 +139,40 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private var wasPhysicalButtonHeld: Bool = false
 
     // Presentation & gesture state machine
-    private var presentation: SurfacePresentation = .ambient
+    private var presentation: SurfacePresentation = .keyboard
     private var session: GestureSession = .idle
     private var surfaceTouches: [ObjectIdentifier: SurfaceTouch] = [:]
     private var modifierTouches: [ObjectIdentifier: ModifierTouch] = [:]
-    private var fadeToAmbientTask: Task<Void, Never>?
 
     // Trackpad gesture metrics
     private var smoothedVelocity: CGPoint = .zero
     private var lastScrollCentroid: CGPoint = .zero
+    private var initialTwoFingerCentroid: CGPoint = .zero
+    private var initialPinchSpan: CGFloat = 0
+    private var lastPinchSpan: CGFloat = 0
+    private var scrollStartUptime: TimeInterval = 0
+    private var threeFingerStartCentroid: CGPoint = .zero
+    private var threeFingerSwitchLastX: CGFloat = 0
     private var pendingTrackpadMaxTouches: Int = 0
     private var pendingTrackpadStartTime: TimeInterval = 0
     private var lastTrackpadSingleTapTime: TimeInterval = 0
     private var lastTrackpadSingleTapPoint: CGPoint = .zero
     private var isDoubleTapDragCandidate: Bool = false
 
-    // Adaptive ergonomics constants
-    private let typingGlideThreshold: CGFloat = 14.0
-    private let ambientGlideThreshold: CGFloat = 9.0
+    // Ergonomics constants
+    private let singleGlideThreshold: CGFloat = 14.0
     private let twoFingerScrollCentroidThreshold: CGFloat = 10.0
     private let twoFingerScrollMinPerFinger: CGFloat = 5.5
     private let twoFingerRolloverWindowSec: TimeInterval = 0.16
     private let lockedTrackpadMoveThreshold: CGFloat = 3.0
+    private let twoFingerPinchMinDelta: CGFloat = 18.0
+    private let threeFingerSwipeVerticalThreshold: CGFloat = 36.0
+    private let threeFingerSwipeHorizontalThreshold: CGFloat = 34.0
+    private let threeFingerWindowStepX: CGFloat = 54.0
+    private let threeFingerMinPerFinger: CGFloat = 14.0
     private let doubleTapWindowSec: TimeInterval = 0.28
     private let doubleTapMaxDistance: CGFloat = 32.0
     private let tapMaxDurationSec: TimeInterval = 0.26
-    private let typingFadeIdleSec: Int = 5
-
-    private var activeSingleGlideThreshold: CGFloat {
-        presentation == .typingFocused ? typingGlideThreshold : ambientGlideThreshold
-    }
 
     public init(
         keyboard: KeyboardController,
@@ -199,13 +203,8 @@ public final class UnifiedLaptopDeckUIView: UIView {
             capsLockOn: keyboard.capsLockIndicator
         )
 
-        if self.isTrackpadLocked {
-            presentation = .trackpadActive
-        } else if enableTrackpadMorph {
-            presentation = .ambient
-        } else {
-            presentation = .typingFocused
-        }
+        presentation = self.isTrackpadLocked ? .trackpad : .keyboard
+        trackpadPlateView.setShowGestureHint(self.isTrackpadLocked)
         applyPresentationVisuals(presentation)
     }
 
@@ -242,6 +241,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         self.isTrackpadLocked = effectiveLock
 
         trackpadPlateView.setDragHighlighted(isDragHighlighted)
+        trackpadPlateView.setShowGestureHint(effectiveLock)
 
         let layoutChanged = keycapCanvasView.sync(
             osKind: osKind,
@@ -255,38 +255,35 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
 
         if !enableTrackpadMorph {
-            cancelAmbientFadeTimer()
-            setPresentation(.typingFocused, duration: 0.16, haptic: false)
+            setPresentation(.keyboard, duration: 0.14, haptic: false)
         } else if lockChanged {
-            cancelAmbientFadeTimer()
             if effectiveLock {
                 abortPendingKeyboardTouches()
-                setPresentation(.trackpadActive, duration: 0.12, haptic: false)
-            } else if surfaceTouches.isEmpty && !isAnyPhysicalButtonHeld {
-                setPresentation(.ambient, duration: 0.16, haptic: false)
+                setPresentation(.trackpad, duration: 0.14, haptic: false)
+            } else {
+                // Cleanly end any in-flight trackpad touches when switching back to keyboard
+                finishLockedTrackpadIfNeeded()
+                if surfaceTouches.isEmpty && !isAnyPhysicalButtonHeld {
+                    setPresentation(.keyboard, duration: 0.14, haptic: false)
+                }
             }
         } else if wasPhysicalButtonHeld && !isAnyPhysicalButtonHeld {
-            // Physical L/R button released -> return immediately to ambient translucent state if not locked
-            if presentation == .trackpadActive && !effectiveLock && surfaceTouches.isEmpty {
-                setPresentation(.ambient, duration: 0.16, haptic: false)
+            if presentation == .trackpad && !effectiveLock && surfaceTouches.isEmpty {
+                setPresentation(.keyboard, duration: 0.14, haptic: false)
             }
         }
         wasPhysicalButtonHeld = isAnyPhysicalButtonHeld
     }
 
-    // MARK: - Three-Tier Luminance Transitions (120Hz GPU Composited)
+    // MARK: - Clean Two-State Presentation (100% Keyboard <-> 100% Trackpad)
 
     private func applyPresentationVisuals(_ state: SurfacePresentation) {
         switch state {
-        case .ambient:
-            keycapCanvasView.alpha = 0.52
-            keycapCanvasView.transform = .identity
-            trackpadPlateView.alpha = 1.0
-        case .typingFocused:
+        case .keyboard:
             keycapCanvasView.alpha = 1.0
             keycapCanvasView.transform = .identity
-            trackpadPlateView.alpha = enableTrackpadMorph ? 0.25 : 0.0
-        case .trackpadActive:
+            trackpadPlateView.alpha = 0.0
+        case .trackpad:
             keycapCanvasView.alpha = 0.0
             keycapCanvasView.transform = CGAffineTransform(scaleX: 0.985, y: 0.985)
             trackpadPlateView.alpha = 1.0
@@ -296,7 +293,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private func setPresentation(_ next: SurfacePresentation, duration: TimeInterval, haptic: Bool) {
         guard presentation != next else { return }
         presentation = next
-        if haptic && next == .trackpadActive {
+        if haptic && next == .trackpad {
             HapticFeedback.trackpadMorph()
         }
 
@@ -312,42 +309,36 @@ public final class UnifiedLaptopDeckUIView: UIView {
             }
         }
 
-        if next != .trackpadActive {
-            trackpadPlateView.updateTouchPoints([], isScrolling: false)
+        if next != .trackpad {
+            trackpadPlateView.updateTouchPoints([], mode: .normal)
         }
     }
 
-    private func cancelAmbientFadeTimer() {
-        fadeToAmbientTask?.cancel()
-        fadeToAmbientTask = nil
-    }
-
-    /// Snaps keyboard instantaneously to 100% clarity when typing, then softly breathes back to 52% ambient after 5s idle.
-    private func engageTypingFocusAndScheduleFade() {
-        setPresentation(.typingFocused, duration: 0.08, haptic: false)
-        cancelAmbientFadeTimer()
-        guard enableTrackpadMorph, !isTrackpadLocked else { return }
-
-        fadeToAmbientTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(self?.typingFadeIdleSec ?? 5))
-            guard !Task.isCancelled, let self else { return }
-            guard self.enableTrackpadMorph,
-                  !self.isTrackpadLocked,
-                  self.presentation == .typingFocused,
-                  self.surfaceTouches.isEmpty,
-                  self.modifierTouches.isEmpty else { return }
-            self.setPresentation(.ambient, duration: 0.65, haptic: false)
-        }
-    }
-
-    /// Returns immediately with zero artificial delay when a trackpad glide/scroll/drag ends.
-    private func finishTrackpadGestureImmediately() {
+    /// Snaps right back to 100% crisp keyboard when a temporary glide/scroll/drag ends.
+    private func finishTemporaryTrackpadGesture() {
         guard !isTrackpadLocked else { return }
         if pointer.isLeftButtonHeld || pointer.isRightButtonHeld {
-            // Keep trackpad clear while user holds physical L/R button for multi-stroke dragging
             return
         }
-        setPresentation(.ambient, duration: 0.16, haptic: false)
+        setPresentation(.keyboard, duration: 0.14, haptic: false)
+    }
+
+    private func finishLockedTrackpadIfNeeded() {
+        if session == .trackpadMove {
+            pointer.endTrackpadPan()
+        } else if session == .trackpadTapHoldDrag {
+            pointer.endTapHoldDrag()
+        } else if session == .trackpadPinchZoom {
+            keyboard.endTrackpadPinchZoom()
+            pointer.resetPinchAccumulator()
+        } else if session == .trackpadThreeFingerWindowSwitch {
+            keyboard.endTrackpadWindowSwitch()
+        }
+        pointer.resetScrollAccumulator()
+        surfaceTouches.removeAll()
+        session = .idle
+        isDoubleTapDragCandidate = false
+        pendingTrackpadMaxTouches = 0
     }
 
     // MARK: - Multi-Touch State Machine
@@ -359,17 +350,16 @@ public final class UnifiedLaptopDeckUIView: UIView {
             let loc = touch.location(in: self)
             let id = ObjectIdentifier(touch)
 
-            // 1. Locked pure trackpad mode -> full laptop trackpad (0pt deadzone, tap-click, 2-finger tap right-click)
+            // 1. Explicit Trackpad Mode -> full laptop trackpad (0pt deadzone, tap-click, 2-finger right-click, drag, scroll)
             if enableTrackpadMorph && isTrackpadLocked {
                 handleLockedTrackpadTouchBegan(id: id, loc: loc, timestamp: touch.timestamp, uptime: now)
                 continue
             }
 
-            // 2. Holding physical L/R button while touching surface -> immediate 0pt-deadzone trackpad drag
+            // 2. Holding physical L/R button while touching keyboard -> immediate 0pt-deadzone trackpad drag
             if enableTrackpadMorph && (pointer.isLeftButtonHeld || pointer.isRightButtonHeld) {
-                cancelAmbientFadeTimer()
                 abortPendingKeyboardTouches()
-                setPresentation(.trackpadActive, duration: 0.10, haptic: true)
+                setPresentation(.trackpad, duration: 0.10, haptic: true)
                 let st = SurfaceTouch(id: id, cap: nil, point: loc, time: touch.timestamp)
                 surfaceTouches[id] = st
                 session = .trackpadMove
@@ -379,7 +369,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 continue
             }
 
-            // 3. Second finger joins an active single-finger glide -> seamlessly switch to two-finger scroll
+            // 3. Second finger joins an active quick-glide -> seamlessly enter two-finger scroll
             if enableTrackpadMorph && session == .trackpadMove {
                 let st = SurfaceTouch(id: id, cap: nil, point: loc, time: touch.timestamp)
                 surfaceTouches[id] = st
@@ -394,10 +384,9 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 continue
             }
 
-            // 4. Modifier / Fn key -> instant typing focus + H1 sticky/240ms hold
+            // 4. Modifier / Fn key -> instant H1 sticky/240ms hold
             let hitCap = keycapCanvasView.cap(at: loc)
             if let cap = hitCap, cap.isModifierOrFn {
-                engageTypingFocusAndScheduleFade()
                 let mod = ModifierTouch(cap: cap)
                 modifierTouches[id] = mod
                 keycapCanvasView.setKeyPressed(cap.id, pressed: true)
@@ -411,7 +400,6 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
             // Non-graphical (SSH) or already committed to rapid typing -> instant physical keyDown
             if !enableTrackpadMorph || session == .typing {
-                engageTypingFocusAndScheduleFade()
                 surfaceTouches[id] = st
                 if let cap = hitCap {
                     commitKeyDown(for: st, cap: cap)
@@ -430,13 +418,12 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
                 // Rhythmic two-thumb rollover typing (> 160ms apart) or 3+ fingers -> commit immediately as typing
                 if dt > twoFingerRolloverWindowSec || surfaceTouches.count >= 3 {
-                    engageTypingFocusAndScheduleFade()
                     commitAllPendingKeysToTyping()
                 }
                 continue
             }
 
-            // First regular touch in idle ambient or typingFocused state
+            // First regular touch in crisp keyboard mode
             surfaceTouches[id] = st
             session = .pendingDisambiguation
             if let cap = hitCap {
@@ -468,11 +455,20 @@ public final class UnifiedLaptopDeckUIView: UIView {
         case .trackpadScroll:
             processTwoFingerTrackpadScroll()
 
-        case .idle, .typing:
+        case .trackpadPinchZoom:
+            processTwoFingerPinchZoom()
+
+        case .trackpadThreeFingerPending:
+            evaluateThreeFingerPending()
+
+        case .trackpadThreeFingerWindowSwitch:
+            processThreeFingerWindowSwitch()
+
+        case .idle, .typing, .trackpadThreeFingerCommitted:
             break
         }
 
-        if presentation == .trackpadActive {
+        if presentation == .trackpad {
             updateTrackpadHalos()
         }
     }
@@ -485,7 +481,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         finishTouches(touches, cancelled: true)
     }
 
-    // MARK: - Disambiguation: Keyboard Typing vs Laptop Trackpad Morph
+    // MARK: - Plan B Convenience Disambiguation (Keyboard Typing vs Quick Glide/Scroll)
 
     private func evaluateKeyboardDisambiguation(touches: Set<UITouch>) {
         guard enableTrackpadMorph else { return }
@@ -501,7 +497,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
             let centroidDist = hypot(centroidNow.x - centroidStart.x, centroidNow.y - centroidStart.y)
             let dot = d1.x * d2.x + d1.y * d2.y
 
-            // Co-directional two-finger drag -> morph cleanly into laptop two-finger scroll
+            // Co-directional two-finger drag -> temporary two-finger scroll
             if centroidDist >= twoFingerScrollCentroidThreshold
                 && t1.distanceFromStart >= twoFingerScrollMinPerFinger
                 && t2.distanceFromStart >= twoFingerScrollMinPerFinger
@@ -510,9 +506,8 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 if !modifierTouches.isEmpty {
                     keyboard.promotePendingModifiersForPointerAction()
                 }
-                cancelAmbientFadeTimer()
                 cancelAllPendingKeyVisuals()
-                setPresentation(.trackpadActive, duration: 0.10, haptic: true)
+                setPresentation(.trackpad, duration: 0.10, haptic: true)
                 session = .trackpadScroll
                 lastScrollCentroid = centroidNow
                 pointer.resetScrollAccumulator()
@@ -522,11 +517,10 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
 
         if active.count == 1, let st = active.first {
-            if st.distanceFromStart >= activeSingleGlideThreshold {
-                // Single-finger cursor glide -> cancel key cleanly (zero stray letter!) and morph into trackpad
-                cancelAmbientFadeTimer()
+            if st.distanceFromStart >= singleGlideThreshold {
+                // Single-finger quick glide -> cancel key cleanly (zero stray letter!) and move cursor
                 cancelAllPendingKeyVisuals()
-                setPresentation(.trackpadActive, duration: 0.10, haptic: true)
+                setPresentation(.trackpad, duration: 0.10, haptic: true)
                 session = .trackpadMove
                 smoothedVelocity = .zero
                 pointer.beginTrackpadPan()
@@ -538,7 +532,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
     }
 
-    // MARK: - Locked Pure Trackpad Mode Gestures
+    // MARK: - Pure Trackpad Mode Gestures (1/2/3-Finger Laptop Precision Touchpad)
 
     private func handleLockedTrackpadTouchBegan(id: ObjectIdentifier, loc: CGPoint, timestamp: TimeInterval, uptime: TimeInterval) {
         let st = SurfaceTouch(id: id, cap: nil, point: loc, time: timestamp)
@@ -559,17 +553,44 @@ public final class UnifiedLaptopDeckUIView: UIView {
             isDoubleTapDragCandidate = false
             if surfaceTouches.count == 2 {
                 let pts = surfaceTouches.values.map(\.currentPoint)
-                lastScrollCentroid = midpoint(pts[0], pts[1])
+                let mid = midpoint(pts[0], pts[1])
+                initialTwoFingerCentroid = mid
+                lastScrollCentroid = mid
+                initialPinchSpan = distance(pts[0], pts[1])
+                lastPinchSpan = initialPinchSpan
+            } else if surfaceTouches.count >= 3 {
+                enterThreeFingerPending()
             }
 
         case .trackpadMove:
             if surfaceTouches.count == 2 {
                 pointer.endTrackpadPan()
-                session = .trackpadScroll
                 let pts = surfaceTouches.values.map(\.currentPoint)
-                lastScrollCentroid = midpoint(pts[0], pts[1])
+                let mid = midpoint(pts[0], pts[1])
+                initialTwoFingerCentroid = mid
+                lastScrollCentroid = mid
+                initialPinchSpan = distance(pts[0], pts[1])
+                lastPinchSpan = initialPinchSpan
+                scrollStartUptime = uptime
+                session = .trackpadScroll
                 pointer.resetScrollAccumulator()
+            } else if surfaceTouches.count >= 3 {
+                pointer.endTrackpadPan()
+                pendingTrackpadMaxTouches = max(pendingTrackpadMaxTouches, surfaceTouches.count)
+                enterThreeFingerPending()
             }
+
+        case .trackpadScroll:
+            // Allow natural slightly-staggered 3rd finger arrival within 180ms to upgrade into 3-finger gesture;
+            // ignore accidental 3rd finger graze after active scrolling has already been running.
+            if surfaceTouches.count >= 3 && (uptime - scrollStartUptime) <= 0.18 {
+                pointer.resetScrollAccumulator()
+                pendingTrackpadMaxTouches = max(pendingTrackpadMaxTouches, surfaceTouches.count)
+                enterThreeFingerPending()
+            }
+
+        case .trackpadThreeFingerPending:
+            pendingTrackpadMaxTouches = max(pendingTrackpadMaxTouches, surfaceTouches.count)
 
         default:
             break
@@ -578,16 +599,40 @@ public final class UnifiedLaptopDeckUIView: UIView {
         updateTrackpadHalos()
     }
 
+    private func enterThreeFingerPending() {
+        session = .trackpadThreeFingerPending
+        let pts = surfaceTouches.values.map(\.currentPoint)
+        threeFingerStartCentroid = centroid(pts)
+        threeFingerSwitchLastX = threeFingerStartCentroid.x
+    }
+
     private func evaluateLockedTrackpadPendingTap(touches: Set<UITouch>) {
         let active = Array(surfaceTouches.values)
 
-        if active.count >= 2 {
+        if active.count >= 3 {
+            enterThreeFingerPending()
+            evaluateThreeFingerPending()
+            return
+        }
+
+        if active.count == 2 {
             let t1 = active[0]
             let t2 = active[1]
             let centroidNow = midpoint(t1.currentPoint, t2.currentPoint)
-            let centroidStart = midpoint(t1.startPoint, t2.startPoint)
-            if hypot(centroidNow.x - centroidStart.x, centroidNow.y - centroidStart.y) >= lockedTrackpadMoveThreshold {
+            let centroidDist = hypot(centroidNow.x - initialTwoFingerCentroid.x, centroidNow.y - initialTwoFingerCentroid.y)
+            let spanNow = distance(t1.currentPoint, t2.currentPoint)
+            let spanDelta = spanNow - initialPinchSpan
+
+            // Mutually exclusive disambiguation: clear pinch expansion/contraction locks zoom; otherwise scroll
+            if abs(spanDelta) >= twoFingerPinchMinDelta && abs(spanDelta) > centroidDist * 1.35 {
+                session = .trackpadPinchZoom
+                lastPinchSpan = spanNow
+                pointer.resetPinchAccumulator()
+                keyboard.beginTrackpadPinchZoom()
+                HapticFeedback.trackpadMorph()
+            } else if centroidDist >= 5.0 {
                 session = .trackpadScroll
+                scrollStartUptime = ProcessInfo.processInfo.systemUptime
                 lastScrollCentroid = centroidNow
                 pointer.resetScrollAccumulator()
             }
@@ -611,6 +656,62 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 }
                 st.lastPoint = st.currentPoint
             }
+        }
+    }
+
+    private func processTwoFingerPinchZoom() {
+        let active = Array(surfaceTouches.values)
+        guard active.count >= 2 else { return }
+        let spanNow = distance(active[0].currentPoint, active[1].currentPoint)
+        let delta = spanNow - lastPinchSpan
+        lastPinchSpan = spanNow
+        if delta != 0 {
+            pointer.sendPinchZoom(spanDelta: delta)
+        }
+    }
+
+    private func evaluateThreeFingerPending() {
+        let active = Array(surfaceTouches.values)
+        guard active.count >= 3 else { return }
+
+        let nowCentroid = centroid(active.map(\.currentPoint))
+        let dx = nowCentroid.x - threeFingerStartCentroid.x
+        let dy = nowCentroid.y - threeFingerStartCentroid.y
+
+        // Require all 3 fingers to actually travel so an accidental resting thumb never fires
+        let movedCount = active.filter { $0.distanceFromStart >= threeFingerMinPerFinger }.count
+        guard movedCount >= 3 else { return }
+
+        if abs(dy) >= threeFingerSwipeVerticalThreshold && abs(dy) > abs(dx) * 1.35 {
+            HapticFeedback.modeSwitch()
+            if dy < 0 {
+                keyboard.triggerTrackpadMissionControl()
+            } else {
+                keyboard.triggerTrackpadShowDesktop()
+            }
+            session = .trackpadThreeFingerCommitted
+            return
+        }
+
+        if abs(dx) >= threeFingerSwipeHorizontalThreshold && abs(dx) > abs(dy) * 1.35 {
+            HapticFeedback.modeSwitch()
+            keyboard.beginTrackpadWindowSwitch(forward: dx > 0)
+            threeFingerSwitchLastX = nowCentroid.x
+            session = .trackpadThreeFingerWindowSwitch
+        }
+    }
+
+    private func processThreeFingerWindowSwitch() {
+        let active = Array(surfaceTouches.values)
+        guard active.count >= 2 else { return }
+        let nowCentroid = centroid(active.map(\.currentPoint))
+        var stepDx = nowCentroid.x - threeFingerSwitchLastX
+        while abs(stepDx) >= threeFingerWindowStepX {
+            let forward = stepDx > 0
+            keyboard.stepTrackpadWindowSwitch(forward: forward)
+            HapticFeedback.keyTap()
+            threeFingerSwitchLastX += forward ? threeFingerWindowStepX : -threeFingerWindowStepX
+            stepDx = nowCentroid.x - threeFingerSwitchLastX
         }
     }
 
@@ -645,7 +746,6 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
     private func processTwoFingerTrackpadScroll() {
         let active = Array(surfaceTouches.values)
-        // Lock scroll until all fingers lift so staggered release never causes a stray cursor jump
         guard active.count >= 2 else { return }
         let centroid = midpoint(active[0].currentPoint, active[1].currentPoint)
         let delta = CGPoint(x: centroid.x - lastScrollCentroid.x, y: centroid.y - lastScrollCentroid.y)
@@ -672,9 +772,6 @@ public final class UnifiedLaptopDeckUIView: UIView {
                     keyboard.hardwareModifierTouchUp(mod.cap)
                 }
                 modifierDirty = true
-                if modifierTouches.isEmpty && surfaceTouches.isEmpty && presentation == .typingFocused {
-                    engageTypingFocusAndScheduleFade()
-                }
                 continue
             }
 
@@ -686,14 +783,11 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 if let cap = st.cap {
                     keycapCanvasView.setKeyPressed(cap.id, pressed: false)
                     if !cancelled {
-                        // Crisp key tap -> snap instantaneously to 100% typing focus & emit key
-                        engageTypingFocusAndScheduleFade()
                         keyboard.physicalKeyDown(cap)
                         keyboard.physicalKeyUp(cap)
                     }
                 }
                 if !cancelled && !surfaceTouches.isEmpty {
-                    engageTypingFocusAndScheduleFade()
                     commitAllPendingKeysToTyping()
                 } else if surfaceTouches.isEmpty {
                     session = .idle
@@ -711,14 +805,16 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 }
                 if surfaceTouches.isEmpty {
                     session = .idle
-                    engageTypingFocusAndScheduleFade()
                 }
 
-            case .trackpadPendingTap:
+            case .trackpadPendingTap, .trackpadThreeFingerPending:
                 if surfaceTouches.isEmpty {
                     let elapsed = now - pendingTrackpadStartTime
                     if !cancelled && elapsed <= tapMaxDurationSec {
-                        if pendingTrackpadMaxTouches >= 2 {
+                        if pendingTrackpadMaxTouches >= 3 {
+                            pointer.tapButton(.middle)
+                            lastTrackpadSingleTapTime = 0
+                        } else if pendingTrackpadMaxTouches == 2 {
                             pointer.tapButton(.right)
                             lastTrackpadSingleTapTime = 0
                         } else {
@@ -737,7 +833,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 if surfaceTouches.isEmpty {
                     pointer.endTrackpadPan()
                     session = .idle
-                    finishTrackpadGestureImmediately()
+                    finishTemporaryTrackpadGesture()
                 }
 
             case .trackpadTapHoldDrag:
@@ -745,14 +841,32 @@ public final class UnifiedLaptopDeckUIView: UIView {
                     pointer.endTapHoldDrag()
                     isDoubleTapDragCandidate = false
                     session = .idle
-                    finishTrackpadGestureImmediately()
+                    finishTemporaryTrackpadGesture()
                 }
 
             case .trackpadScroll:
                 if surfaceTouches.isEmpty {
                     pointer.resetScrollAccumulator()
                     session = .idle
-                    finishTrackpadGestureImmediately()
+                    finishTemporaryTrackpadGesture()
+                }
+
+            case .trackpadPinchZoom:
+                if surfaceTouches.isEmpty {
+                    keyboard.endTrackpadPinchZoom()
+                    pointer.resetPinchAccumulator()
+                    session = .idle
+                }
+
+            case .trackpadThreeFingerWindowSwitch:
+                if surfaceTouches.isEmpty {
+                    keyboard.endTrackpadWindowSwitch()
+                    session = .idle
+                }
+
+            case .trackpadThreeFingerCommitted:
+                if surfaceTouches.isEmpty {
+                    session = .idle
                 }
 
             case .idle:
@@ -763,7 +877,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         if modifierDirty {
             syncModifierVisuals()
         }
-        if presentation == .trackpadActive {
+        if presentation == .trackpad {
             updateTrackpadHalos()
         }
     }
@@ -808,8 +922,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
             guard !Task.isCancelled, let self,
                   self.session == .pendingDisambiguation,
                   let active = self.surfaceTouches[touchID],
-                  active.distanceFromStart < self.activeSingleGlideThreshold else { return }
-            self.engageTypingFocusAndScheduleFade()
+                  active.distanceFromStart < self.singleGlideThreshold else { return }
             self.commitAllPendingKeysToTyping()
         }
     }
@@ -817,9 +930,9 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private func scheduleModifierDetent(for touchID: ObjectIdentifier, cap: KeyCap) {
         guard let mod = modifierTouches[touchID] else { return }
         mod.detentTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(240))
+            try? await Task.sleep(for: .milliseconds(360))
             guard !Task.isCancelled, let self, self.modifierTouches[touchID] != nil else { return }
-            self.keyboard.hardwareModifierHoldDetentReached(cap)
+            self.keyboard.hardwareModifierLockDetentReached(cap)
             self.syncModifierVisuals()
         }
     }
@@ -859,15 +972,19 @@ public final class UnifiedLaptopDeckUIView: UIView {
     }
 
     private func resetEverything() {
-        cancelAmbientFadeTimer()
         if session == .trackpadMove {
             pointer.endTrackpadPan()
         } else if session == .trackpadTapHoldDrag {
             pointer.endTapHoldDrag()
+        } else if session == .trackpadPinchZoom {
+            keyboard.endTrackpadPinchZoom()
+            pointer.resetPinchAccumulator()
+        } else if session == .trackpadThreeFingerWindowSwitch {
+            keyboard.endTrackpadWindowSwitch()
         }
         pointer.resetScrollAccumulator()
         resetTypingTouchesOnly()
-        trackpadPlateView.updateTouchPoints([], isScrolling: false)
+        trackpadPlateView.updateTouchPoints([], mode: .normal)
     }
 
     private func syncModifierVisuals() {
@@ -880,11 +997,33 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
     private func updateTrackpadHalos() {
         let localPoints = surfaceTouches.values.map { convert($0.currentPoint, to: trackpadPlateView) }
-        trackpadPlateView.updateTouchPoints(localPoints, isScrolling: session == .trackpadScroll)
+        let haloMode: TrackpadPlateView.HaloMode = switch session {
+        case .trackpadScroll: .scroll
+        case .trackpadPinchZoom: .pinchZoom
+        case .trackpadThreeFingerPending, .trackpadThreeFingerWindowSwitch, .trackpadThreeFingerCommitted: .threeFinger
+        default: .normal
+        }
+        trackpadPlateView.updateTouchPoints(localPoints, mode: haloMode)
     }
 
     private func midpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
         CGPoint(x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5)
+    }
+
+    private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        hypot(a.x - b.x, a.y - b.y)
+    }
+
+    private func centroid(_ pts: [CGPoint]) -> CGPoint {
+        guard !pts.isEmpty else { return .zero }
+        var sx: CGFloat = 0
+        var sy: CGFloat = 0
+        for p in pts {
+            sx += p.x
+            sy += p.y
+        }
+        let n = CGFloat(pts.count)
+        return CGPoint(x: sx / n, y: sy / n)
     }
 }
 
@@ -892,13 +1031,21 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
 @MainActor
 private final class TrackpadPlateView: UIView {
-    private var touchPoints: [CGPoint] = []
-    private var isScrolling: Bool = false
-    private var isDragHighlighted: Bool = false
+    enum HaloMode {
+        case normal
+        case scroll
+        case pinchZoom
+        case threeFinger
+    }
 
-    private let plateColor = UIColor(red: 0.088, green: 0.095, blue: 0.115, alpha: 1.0)
-    private let borderIdleColor = UIColor.white.withAlphaComponent(0.11)
-    private let borderDragColor = UIColor.systemBlue.withAlphaComponent(0.70)
+    private var touchPoints: [CGPoint] = []
+    private var haloMode: HaloMode = .normal
+    private var isDragHighlighted: Bool = false
+    private var showGestureHint: Bool = false
+
+    private let plateColor = UIColor(red: 0.090, green: 0.098, blue: 0.120, alpha: 1.0)
+    private let borderIdleColor = UIColor.white.withAlphaComponent(0.13)
+    private let borderDragColor = UIColor.systemBlue.withAlphaComponent(0.75)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -916,9 +1063,15 @@ private final class TrackpadPlateView: UIView {
         setNeedsDisplay()
     }
 
-    func updateTouchPoints(_ points: [CGPoint], isScrolling: Bool) {
+    func setShowGestureHint(_ show: Bool) {
+        guard showGestureHint != show else { return }
+        showGestureHint = show
+        setNeedsDisplay()
+    }
+
+    func updateTouchPoints(_ points: [CGPoint], mode: HaloMode) {
         self.touchPoints = points
-        self.isScrolling = isScrolling
+        self.haloMode = mode
         setNeedsDisplay()
     }
 
@@ -928,40 +1081,54 @@ private final class TrackpadPlateView: UIView {
         let insetRect = bounds.insetBy(dx: 0.75, dy: 0.75)
         let path = UIBezierPath(roundedRect: insetRect, cornerRadius: 14)
 
-        // Matte glass trackpad body
+        // Matte precision glass trackpad body
         plateColor.setFill()
         path.fill()
 
-        // Crisp anodized rim (visible through ambient 52% keycaps to visually cue drag/glide affordance)
+        // Crisp anodized rim
         (isDragHighlighted ? borderDragColor : borderIdleColor).setStroke()
-        path.lineWidth = isDragHighlighted ? 1.6 : 1.0
+        path.lineWidth = isDragHighlighted ? 1.8 : 1.0
         path.stroke()
 
-        // Subtle center tactile reference dot + delicate horizontal drag tick
+        // Subtle center tactile reference dot
         let dotRect = CGRect(x: bounds.midX - 2.5, y: bounds.midY - 2.5, width: 5, height: 5)
-        UIColor.white.withAlphaComponent(0.14).setFill()
+        UIColor.white.withAlphaComponent(0.16).setFill()
         UIBezierPath(ovalIn: dotRect).fill()
 
-        // Live fingertip halo(s) while actively gliding or scrolling
+        // Unobtrusive bottom gesture cue in pure trackpad mode when idle
+        if showGestureHint && touchPoints.isEmpty && bounds.height >= 120 {
+            let hint = "单指左键 · 双指右键/滚动/缩放 · 三指中键/切窗/桌面" as NSString
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 10.5, weight: .medium),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.24)
+            ]
+            let size = hint.size(withAttributes: attrs)
+            hint.draw(
+                at: CGPoint(x: bounds.midX - size.width * 0.5, y: bounds.maxY - size.height - 10),
+                withAttributes: attrs
+            )
+        }
+
+        // Live fingertip halo(s) while touching
         for pt in touchPoints {
-            let haloRadius: CGFloat = isScrolling ? 22 : 26
+            let haloRadius: CGFloat = (haloMode == .normal) ? 26 : 22
             let haloRect = CGRect(
                 x: pt.x - haloRadius,
                 y: pt.y - haloRadius,
                 width: haloRadius * 2,
                 height: haloRadius * 2
             )
-            let haloColor = isScrolling
-                ? UIColor.systemCyan.withAlphaComponent(0.14)
-                : UIColor.white.withAlphaComponent(0.10)
+            let baseTint: UIColor = switch haloMode {
+            case .normal: .white
+            case .scroll: .systemCyan
+            case .pinchZoom: .systemMint
+            case .threeFinger: .systemIndigo
+            }
             ctx.saveGState()
-            haloColor.setFill()
+            baseTint.withAlphaComponent(haloMode == .normal ? 0.10 : 0.16).setFill()
             UIBezierPath(ovalIn: haloRect).fill()
 
-            let ringColor = isScrolling
-                ? UIColor.systemCyan.withAlphaComponent(0.34)
-                : UIColor.white.withAlphaComponent(0.24)
-            ringColor.setStroke()
+            baseTint.withAlphaComponent(haloMode == .normal ? 0.26 : 0.42).setStroke()
             let ringPath = UIBezierPath(ovalIn: haloRect.insetBy(dx: 6, dy: 6))
             ringPath.lineWidth = 1.0
             ringPath.stroke()
@@ -1166,7 +1333,7 @@ private final class KeycapCanvasView: UIView {
 
             let fill: UIColor
             if cap.role == .fnToggle {
-                if modPhase == .holding {
+                if modPhase == .holding || modPhase == .locked {
                     fill = fnHoldingColor
                 } else if modPhase == .latched {
                     fill = fnLatchedColor
@@ -1175,7 +1342,7 @@ private final class KeycapCanvasView: UIView {
                 } else {
                     fill = specialIdleColor
                 }
-            } else if modPhase == .holding {
+            } else if modPhase == .holding || modPhase == .locked {
                 fill = holdingColor
             } else if modPhase == .latched {
                 fill = latchedColor
@@ -1197,7 +1364,7 @@ private final class KeycapCanvasView: UIView {
             }
             ctx.restoreGState()
 
-            if modPhase == .holding {
+            if modPhase == .holding || modPhase == .locked {
                 holdingBorderColor.setStroke()
                 path.lineWidth = 1.6
             } else {
@@ -1205,6 +1372,22 @@ private final class KeycapCanvasView: UIView {
                 path.lineWidth = 0.6
             }
             path.stroke()
+
+            if modPhase == .locked {
+                let lockConfig = UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold)
+                if let lockImg = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)?
+                    .withTintColor(UIColor.white.withAlphaComponent(0.95), renderingMode: .alwaysOriginal)
+                {
+                    let sz = lockImg.size
+                    let lockRect = CGRect(
+                        x: frame.maxX - sz.width - 4.0,
+                        y: frame.minY + 3.5,
+                        width: sz.width,
+                        height: sz.height
+                    )
+                    lockImg.draw(in: lockRect)
+                }
+            }
 
             if cap.role == .capsLock {
                 let dotRect = CGRect(x: frame.minX + 6, y: frame.minY + 5, width: 4.5, height: 4.5)
@@ -1268,7 +1451,6 @@ private final class KeycapCanvasView: UIView {
         // 4. Dual-character keys (diagonal layout: Shift top-left gray, main center white, Fn bottom-right cyan-gray)
         if let shiftLabel = cap.shiftLabel {
             if shiftActive {
-                // Shift active -> triggered symbol shines centered bright white; base retreats dim top-left; Fn hides
                 let dimBaseColor = UIColor.white.withAlphaComponent(0.28)
                 let baseFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
                 let baseAttrs: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: dimBaseColor]
@@ -1285,7 +1467,6 @@ private final class KeycapCanvasView: UIView {
                     color: UIColor.white
                 )
             } else {
-                // Normal diagonal triad: Shift top-left (neutral gray), primary center (white), Fn bottom-right (cyan-gray)
                 let shiftFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
                 let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: shiftSubColor]
                 let shiftNS = shiftLabel as NSString

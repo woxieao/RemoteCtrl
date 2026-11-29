@@ -17,10 +17,12 @@ public enum ModifierLatchState: Sendable {
 /// Visual & behavioral phase of a hardware keyboard modifier (Ctrl / Alt / Win / Shift / Fn).
 public enum HardwareModifierPhase: Sendable, Equatable {
     case off
-    /// Single-tap sticky: highlighted blue, armed for the next key and auto-released upon execution.
+    /// Single-tap sticky: highlighted blue/cyan, armed for the next key and auto-released upon execution.
     case latched
-    /// Continuous hold (>= 240ms detent or held while pressing another key): highlighted blue + crisp white ring until lifted.
+    /// Held simultaneously while tapping another key or scrolling: releases cleanly on finger lift.
     case holding
+    /// Long-press locked (>= 360ms): mechanical lock haptic + white border + top-right lock icon; stays active until tapped again.
+    case locked
 
     public var isActive: Bool { self != .off }
 }
@@ -148,10 +150,6 @@ public struct KeyCap: Identifiable, Sendable {
             fnLabel: fnLabel,
             repeatable: repeatable
         )
-    }
-
-    public static func symbol(_ text: String) -> KeyCap {
-        KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text, repeatable: true)
     }
 }
 

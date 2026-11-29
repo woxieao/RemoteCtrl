@@ -2,7 +2,6 @@ import CoreGraphics
 import Foundation
 import Observation
 import SwiftUI
-import UIKit
 
 @MainActor
 @Observable
@@ -11,11 +10,9 @@ public final class DevicePostureCoordinator {
     public private(set) var hingeAngleDegrees: Double? = nil
     public private(set) var hasHardwareHinge: Bool = false
     public private(set) var divisionRegions: [CGRect] = []
-    public private(set) var occlusionRegions: [CGRect] = []
     /// Cached physical hinge gap height once observed from `reservedRegions(.division)` so subsequent
     /// folds compute the exact final viewport height on the first frame without a double resize.
     public private(set) var cachedHorizontalHingeGap: CGFloat = 0
-    public private(set) var keyboardHeight: CGFloat = 0
 
     /// User-toggled bottom input deck on flat displays, outer screen, or standard iPhones.
     public var consoleDrawerExpanded: Bool = false
@@ -25,10 +22,7 @@ public final class DevicePostureCoordinator {
         consolePlacement: .floatingCompactPill,
         containerSize: CGSize(width: 393, height: 852),
         safeAreaInsets: EdgeInsets(),
-        keyboardHeight: 0,
-        recommendedFocusZoom: 2.2,
-        bottomConsoleHeightRatio: 0.44,
-        usesCompactToolbar: false
+        bottomConsoleHeightRatio: 0.44
     )
 
     private var lastContainerSize: CGSize = CGSize(width: 393, height: 852)
@@ -36,33 +30,20 @@ public final class DevicePostureCoordinator {
     private var lastHClass: UserInterfaceSizeClass? = .compact
     private var lastVClass: UserInterfaceSizeClass? = .regular
 
-    private var keyboardObserverTokens: [NSObjectProtocol] = []
-
-    public init() {
-        startKeyboardObservers()
-    }
-
-    public func stopObservers() {
-        for token in keyboardObserverTokens {
-            NotificationCenter.default.removeObserver(token)
-        }
-        keyboardObserverTokens.removeAll()
-    }
+    public init() {}
 
     public func updateGeometry(
         containerSize: CGSize,
         safeAreaInsets: EdgeInsets,
         horizontalSizeClass: UserInterfaceSizeClass?,
         verticalSizeClass: UserInterfaceSizeClass?,
-        divisions: [CGRect],
-        occlusions: [CGRect]
+        divisions: [CGRect]
     ) {
         lastContainerSize = containerSize
         lastSafeInsets = safeAreaInsets
         lastHClass = horizontalSizeClass
         lastVClass = verticalSizeClass
         divisionRegions = divisions
-        occlusionRegions = occlusions
         if let horizontalHinge = divisions.first(where: {
             $0.width > $0.height && $0.minY > 60 && $0.maxY < containerSize.height - 60 && $0.height > 2
         }) {
@@ -121,7 +102,6 @@ public final class DevicePostureCoordinator {
             verticalSizeClass: lastVClass,
             hingeStatus: hingeStatus,
             activeDivisionRegions: divisionRegions,
-            keyboardHeight: keyboardHeight,
             consoleDrawerExpanded: consoleDrawerExpanded
         )
         if next != layoutProfile {
@@ -134,36 +114,5 @@ public final class DevicePostureCoordinator {
             }
             layoutProfile = next
         }
-    }
-
-    private func startKeyboardObservers() {
-        let willChange = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardWillChangeFrameNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] note in
-            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let screenH = max(self.lastContainerSize.height, UIScreen.main.bounds.height)
-                let overlap = max(0, screenH - frame.origin.y)
-                self.keyboardHeight = overlap > 20 ? overlap : 0
-                self.recomputeLayout()
-            }
-        }
-
-        let willHide = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardWillHideNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.keyboardHeight = 0
-                self.recomputeLayout()
-            }
-        }
-
-        keyboardObserverTokens = [willChange, willHide]
     }
 }

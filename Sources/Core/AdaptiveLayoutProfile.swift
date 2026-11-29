@@ -14,43 +14,22 @@ public enum DeviceFormFactor: String, Sendable {
 
 /// Strategy describing how viewport and control console share screen real estate.
 public enum ConsolePlacement: String, Sendable {
-    case nativeFoldSplit      // iOS 27.1 ArrangementView(.overlay) hardware fold split
-    case dockedBottomSplit    // Standard iPhone portrait or manual laptop split
+    case nativeFoldSplit      // iOS 27.1 hardware fold split
+    case dockedBottomSplit    // Standard iPhone portrait or manual bottom deck split
     case floatingCompactPill  // Full-screen flat / landscape / iPad with minimal floating pill
 }
 
 /// Resolution-independent layout profile computed dynamically from container size, safe areas,
-/// keyboard occlusion, and optional iPhone Duo hinge/division state.
+/// and optional iPhone Duo hinge/division state.
 public struct AdaptiveLayoutProfile: Equatable, Sendable {
     public let formFactor: DeviceFormFactor
     public let consolePlacement: ConsolePlacement
     public let containerSize: CGSize
     public let safeAreaInsets: EdgeInsets
-    public let keyboardHeight: CGFloat
-    public let recommendedFocusZoom: CGFloat
     public let bottomConsoleHeightRatio: CGFloat
-    public let usesCompactToolbar: Bool
 
     public var isConsoleDocked: Bool {
         consolePlacement == .nativeFoldSplit || consolePlacement == .dockedBottomSplit
-    }
-
-    public var preferredRemoteResolution: CGSize {
-        let longEdge = max(containerSize.width, containerSize.height)
-        let shortEdge = min(containerSize.width, containerSize.height)
-        guard longEdge > 0, shortEdge > 0 else { return CGSize(width: 1920, height: 1200) }
-        let aspect = longEdge / shortEdge
-
-        // Choose crisp desktop logical size tuned to screen category
-        let baseLong: CGFloat
-        switch formFactor {
-        case .phoneCompactPortrait: baseLong = 1440
-        case .phoneStandardPortrait, .phoneLandscape, .foldableOuter: baseLong = 1720
-        case .tabletFlat, .foldableLaptop: baseLong = 2048
-        }
-        let w = (Int(baseLong) / 2) * 2
-        let h = (Int(baseLong / max(aspect, 1.2)) / 2) * 2
-        return CGSize(width: max(800, w), height: max(600, h))
     }
 
     public static func resolve(
@@ -60,7 +39,6 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
         verticalSizeClass: UserInterfaceSizeClass?,
         hingeStatus: DuoHingeStatus?,
         activeDivisionRegions: [CGRect],
-        keyboardHeight: CGFloat,
         consoleDrawerExpanded: Bool
     ) -> AdaptiveLayoutProfile {
         let w = max(containerSize.width, 1)
@@ -77,10 +55,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                     consolePlacement: .nativeFoldSplit,
                     containerSize: containerSize,
                     safeAreaInsets: safeAreaInsets,
-                    keyboardHeight: keyboardHeight,
-                    recommendedFocusZoom: 2.1,
-                    bottomConsoleHeightRatio: 0.50,
-                    usesCompactToolbar: false
+                    bottomConsoleHeightRatio: 0.50
                 )
             case .closed:
                 let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
@@ -89,10 +64,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                     consolePlacement: placement,
                     containerSize: containerSize,
                     safeAreaInsets: safeAreaInsets,
-                    keyboardHeight: keyboardHeight,
-                    recommendedFocusZoom: 2.4,
-                    bottomConsoleHeightRatio: isLandscape ? 0.44 : 0.42,
-                    usesCompactToolbar: true
+                    bottomConsoleHeightRatio: isLandscape ? 0.44 : 0.42
                 )
             case .fullyOpen:
                 if !activeDivisionRegions.isEmpty {
@@ -101,10 +73,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                         consolePlacement: .nativeFoldSplit,
                         containerSize: containerSize,
                         safeAreaInsets: safeAreaInsets,
-                        keyboardHeight: keyboardHeight,
-                        recommendedFocusZoom: 2.1,
-                        bottomConsoleHeightRatio: 0.50,
-                        usesCompactToolbar: false
+                        bottomConsoleHeightRatio: 0.50
                     )
                 }
                 let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
@@ -113,10 +82,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                     consolePlacement: placement,
                     containerSize: containerSize,
                     safeAreaInsets: safeAreaInsets,
-                    keyboardHeight: keyboardHeight,
-                    recommendedFocusZoom: 1.8,
-                    bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42,
-                    usesCompactToolbar: false
+                    bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42
                 )
             }
         }
@@ -129,14 +95,11 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                 consolePlacement: placement,
                 containerSize: containerSize,
                 safeAreaInsets: safeAreaInsets,
-                keyboardHeight: keyboardHeight,
-                recommendedFocusZoom: 1.75,
-                bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42,
-                usesCompactToolbar: false
+                bottomConsoleHeightRatio: isLandscape ? 0.46 : 0.42
             )
         }
 
-        // 3. Standard iPhone landscape (all sizes: SE, mini, 6.1", 6.3", Pro Max 6.9")
+        // 3. Standard iPhone landscape
         if isLandscape {
             let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
             return AdaptiveLayoutProfile(
@@ -144,14 +107,11 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
                 consolePlacement: placement,
                 containerSize: containerSize,
                 safeAreaInsets: safeAreaInsets,
-                keyboardHeight: keyboardHeight,
-                recommendedFocusZoom: 2.0,
-                bottomConsoleHeightRatio: 0.46,
-                usesCompactToolbar: minSide < 390
+                bottomConsoleHeightRatio: 0.46
             )
         }
 
-        // 4. Standard iPhone portrait (compact <= 380pt width e.g. SE/mini, standard > 380pt e.g. Pro/Pro Max)
+        // 4. Standard iPhone portrait
         let isCompactPhone = minSide <= 380
         let placement: ConsolePlacement = consoleDrawerExpanded ? .dockedBottomSplit : .floatingCompactPill
         return AdaptiveLayoutProfile(
@@ -159,10 +119,7 @@ public struct AdaptiveLayoutProfile: Equatable, Sendable {
             consolePlacement: placement,
             containerSize: containerSize,
             safeAreaInsets: safeAreaInsets,
-            keyboardHeight: keyboardHeight,
-            recommendedFocusZoom: isCompactPhone ? 2.6 : 2.3,
-            bottomConsoleHeightRatio: isCompactPhone ? 0.45 : 0.42,
-            usesCompactToolbar: isCompactPhone
+            bottomConsoleHeightRatio: isCompactPhone ? 0.45 : 0.42
         )
     }
 }

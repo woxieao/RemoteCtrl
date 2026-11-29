@@ -65,38 +65,3 @@ fragment float4 viewportFragmentShader(
 
     return color;
 }
-
-// Compute shader for 1/4 downsampled frame diff bounding box detection
-struct DiffBounds {
-    atomic_uint minX;
-    atomic_uint minY;
-    atomic_uint maxX;
-    atomic_uint maxY;
-    atomic_uint changedCount;
-};
-
-kernel void frameDiffKernel(
-    texture2d<float, access::read> prevTex [[texture(0)]],
-    texture2d<float, access::read> currTex [[texture(1)]],
-    device DiffBounds &bounds [[buffer(0)]],
-    constant uint &stride [[buffer(1)]],
-    uint2 gid [[thread_position_in_grid]]
-) {
-    uint2 px = gid * stride;
-    if (px.x >= currTex.get_width() || px.y >= currTex.get_height()) {
-        return;
-    }
-
-    float4 a = prevTex.read(px);
-    float4 b = currTex.read(px);
-    float3 delta = abs(a.rgb - b.rgb);
-    float diff = max(delta.r, max(delta.g, delta.b));
-
-    if (diff > 0.06) {
-        atomic_fetch_min_explicit(&bounds.minX, px.x, memory_order_relaxed);
-        atomic_fetch_min_explicit(&bounds.minY, px.y, memory_order_relaxed);
-        atomic_fetch_max_explicit(&bounds.maxX, px.x, memory_order_relaxed);
-        atomic_fetch_max_explicit(&bounds.maxY, px.y, memory_order_relaxed);
-        atomic_fetch_add_explicit(&bounds.changedCount, 1u, memory_order_relaxed);
-    }
-}

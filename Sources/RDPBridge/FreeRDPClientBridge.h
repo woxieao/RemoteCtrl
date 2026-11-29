@@ -26,7 +26,6 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 @property (nonatomic, assign) DuoRDPCodecMode codecMode;
 @property (nonatomic, assign) DuoRDPTransportMode transportMode;
 @property (nonatomic, assign) BOOL enableClipboard;
-@property (nonatomic, assign) BOOL enableAudio;
 @property (nonatomic, assign) BOOL enableMultiTouch;
 @end
 
@@ -46,6 +45,7 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
                             isNull:(BOOL)isNull
                          isDefault:(BOOL)isDefault;
 - (void)bridgeDidMovePointerToX:(int32_t)x y:(int32_t)y;
+- (void)bridgeDidReceiveClipboardText:(NSString *)text;
 - (BOOL)bridgeShouldTrustCertificateHost:(NSString *)host
                                     port:(uint16_t)port
                               commonName:(NSString *)commonName
@@ -70,6 +70,9 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 
 // Display control (DISP)
 - (void)requestDesktopResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor;
+
+// Clipboard sync (MS-RDPECLIP / CLIPRDR)
+- (void)sendClipboardText:(NSString *)text;
 
 // Native multi-touch (MS-RDPEI)
 - (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y;

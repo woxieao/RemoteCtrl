@@ -18,11 +18,13 @@ public enum PointerInputMode: String, CaseIterable, Identifiable, Sendable {
 public enum MouseButton: Sendable {
     case left
     case right
+    case middle
 
     var pointerFlag: RemotePointerFlags {
         switch self {
         case .left: .button1
         case .right: .button2
+        case .middle: .button3
         }
     }
 }
@@ -41,7 +43,6 @@ public protocol PointerBehavior: Sendable {
         controller: PointerController
     )
     func handleViewportSinglePanEnded(controller: PointerController)
-    func handleViewportLongPressBegan(at remotePoint: CGPoint, controller: PointerController)
 }
 
 /// Virtual trackpad cursor strategy (default): slide anywhere to glide remote cursor with acceleration;
@@ -76,17 +77,12 @@ public struct TrackpadPointerBehavior: PointerBehavior {
 
     public func handleViewportSinglePanEnded(controller: PointerController) {
         if controller.dragLockEnabled && controller.isLeftButtonHeld {
-            controller.releaseButton(.left, emitShortClickIfStationary: false)
+            controller.releaseButton(.left)
         }
-    }
-
-    public func handleViewportLongPressBegan(at remotePoint: CGPoint, controller: PointerController) {
-        controller.tapButton(.right)
     }
 }
 
-/// Direct touch strategy: tap hits exact touched coordinate; single pan drags directly when drag-lock is on
-/// or glides/drags from the touched anchor.
+/// Direct touch strategy: tap hits exact touched coordinate; single pan drags directly from the touched anchor.
 @MainActor
 public struct DirectTouchPointerBehavior: PointerBehavior {
     public let mode: PointerInputMode = .directTouch
@@ -118,12 +114,7 @@ public struct DirectTouchPointerBehavior: PointerBehavior {
 
     public func handleViewportSinglePanEnded(controller: PointerController) {
         if controller.isLeftButtonHeld {
-            controller.releaseButton(.left, emitShortClickIfStationary: false)
+            controller.releaseButton(.left)
         }
-    }
-
-    public func handleViewportLongPressBegan(at remotePoint: CGPoint, controller: PointerController) {
-        controller.moveCursorAbsolute(to: remotePoint)
-        controller.tapButton(.right)
     }
 }

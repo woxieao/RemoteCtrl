@@ -23,16 +23,20 @@ public final class KeyboardController {
 
     private var engine: ActiveSessionEngine?
 
-    // Tracks modifiers currently being touched (pending < 240ms vs continuous hold)
+    // Tracks modifiers currently being touched (pending < 360ms vs simultaneous hold vs long-press lock)
     private struct ActiveModifierTouch {
         let cap: KeyCap
         let wasLatchedBeforeTouch: Bool
+        let wasLockedBeforeTouch: Bool
         var promotedToHold: Bool = false
+        var promotedToLock: Bool = false
     }
 
     private var activeModifierTouches: [String: ActiveModifierTouch] = [:]
     private var latchedModifiers: [String: RemoteKeyDescriptor] = [:]
+    private var lockedModifiers: [String: RemoteKeyDescriptor] = [:]
     private var heldWireModifiers: [String: RemoteKeyDescriptor] = [:]
+    private var gestureHeldModifier: RemoteKeyDescriptor?
     private var activeTargetKeys: [String: (descriptor: RemoteKeyDescriptor, consumedLatched: [RemoteKeyDescriptor])] = [:]
 
     public init(os: RemoteKeyboardOS) {
@@ -75,48 +79,70 @@ public final class KeyboardController {
         modifierStates[descriptor] ?? .off
     }
 
-    // MARK: - Unified Hardware Keyboard Modifiers (Single-Tap Sticky + 240ms H1 Continuous Hold)
+    // MARK: - Unified Hardware Keyboard Modifiers (Tap Sticky + Simultaneous Hold + 360ms Long-Press Lock)
 
     public func hardwareModifierTouchDown(_ cap: KeyCap) {
         HapticFeedback.modifierTap()
         let wasLatched: Bool
+        let wasLocked: Bool
         if cap.role == .fnToggle {
             wasLatched = (fnPhase == .latched)
-            fnPhase = .latched
+            wasLocked = (fnPhase == .locked)
+            if !wasLocked {
+                fnPhase = .latched
+            }
         } else {
             wasLatched = (latchedModifiers[cap.id] != nil)
-            hardwareModifierPhases[cap.id] = .latched
+            wasLocked = (lockedModifiers[cap.id] != nil)
+            if !wasLocked {
+                hardwareModifierPhases[cap.id] = .latched
+            }
         }
-        activeModifierTouches[cap.id] = ActiveModifierTouch(cap: cap, wasLatchedBeforeTouch: wasLatched)
+        activeModifierTouches[cap.id] = ActiveModifierTouch(
+            cap: cap,
+            wasLatchedBeforeTouch: wasLatched,
+            wasLockedBeforeTouch: wasLocked
+        )
     }
 
-    /// Called by the keyboard canvas after finger stays down for 240ms (H1 rigid detent).
-    public func hardwareModifierHoldDetentReached(_ cap: KeyCap) {
-        guard var touch = activeModifierTouches[cap.id], !touch.promotedToHold else { return }
-        touch.promotedToHold = true
+    /// Called by the keyboard canvas after finger holds a modifier still for 360ms without pressing another key -> Lock!
+    public func hardwareModifierLockDetentReached(_ cap: KeyCap) {
+        guard var touch = activeModifierTouches[cap.id],
+              !touch.promotedToHold,
+              !touch.promotedToLock,
+              !touch.wasLockedBeforeTouch else { return }
+        touch.promotedToLock = true
         activeModifierTouches[cap.id] = touch
 
-        HapticFeedback.modifierHoldEngaged()
-        engageContinuousHold(for: cap)
+        HapticFeedback.modifierLocked()
+        engageLock(for: cap)
     }
 
     public func hardwareModifierTouchUp(_ cap: KeyCap) {
         guard let touch = activeModifierTouches.removeValue(forKey: cap.id) else { return }
 
+        // Just locked on this long press -> remain locked after finger lifts
+        if touch.promotedToLock {
+            return
+        }
+
+        // Tapping an already-locked modifier unlocks it cleanly
+        if touch.wasLockedBeforeTouch {
+            HapticFeedback.modifierUnlocked()
+            releaseLock(for: cap)
+            return
+        }
+
+        // Simultaneous two-hand hold (user tapped another key or scrolled while holding < 360ms) -> release on lift
         if touch.promotedToHold {
-            // Release continuous hold on lift
             HapticFeedback.modifierHoldReleased()
             releaseContinuousHold(for: cap)
             return
         }
 
-        // Quick tap (< 240ms and no other key pressed while finger was down)
+        // Quick tap (< 360ms and no other key pressed while finger was down)
         if cap.role == .fnToggle {
-            if touch.wasLatchedBeforeTouch {
-                fnPhase = .off
-            } else {
-                fnPhase = .latched
-            }
+            fnPhase = touch.wasLatchedBeforeTouch ? .off : .latched
             return
         }
 
@@ -131,6 +157,37 @@ public final class KeyboardController {
         } else {
             latchedModifiers[cap.id] = desc
             hardwareModifierPhases[cap.id] = .latched
+        }
+    }
+
+    private func engageLock(for cap: KeyCap) {
+        if cap.role == .fnToggle {
+            fnPhase = .locked
+            return
+        }
+        guard let desc = cap.descriptor else { return }
+        latchedModifiers.removeValue(forKey: cap.id)
+        lockedModifiers[cap.id] = desc
+        hardwareModifierPhases[cap.id] = .locked
+        if heldWireModifiers[cap.id] == nil {
+            heldWireModifiers[cap.id] = desc
+            if case let .graphical(graph) = engine {
+                graph.sendKey(desc, isDown: true)
+            }
+        }
+    }
+
+    private func releaseLock(for cap: KeyCap) {
+        if cap.role == .fnToggle {
+            fnPhase = .off
+            return
+        }
+        lockedModifiers.removeValue(forKey: cap.id)
+        hardwareModifierPhases.removeValue(forKey: cap.id)
+        if let desc = heldWireModifiers.removeValue(forKey: cap.id) {
+            if case let .graphical(graph) = engine {
+                graph.sendKey(desc, isDown: false)
+            }
         }
     }
 
@@ -167,8 +224,94 @@ public final class KeyboardController {
         promoteAllPendingModifierTouchesToHold()
     }
 
+    // MARK: - Laptop Precision Trackpad Multi-Finger Gestures
+
+    /// Three-finger horizontal swipe begins an interactive Alt+Tab (Windows/Linux) or Cmd+Tab (macOS) switcher.
+    public func beginTrackpadWindowSwitch(forward: Bool) {
+        guard case let .graphical(graph) = engine else { return }
+        endGestureHeldModifier()
+        let mod: RemoteKeyDescriptor = (activeOS == .macOS)
+            ? RemoteKeyboardPresets.leftCmd
+            : RemoteKeyboardPresets.leftAlt
+        if !heldWireModifiers.values.contains(mod) {
+            graph.sendKey(mod, isDown: true)
+        }
+        gestureHeldModifier = mod
+        stepTrackpadWindowSwitch(forward: forward)
+    }
+
+    public func stepTrackpadWindowSwitch(forward: Bool) {
+        guard case let .graphical(graph) = engine else { return }
+        if forward {
+            graph.sendKey(RemoteKeyboardPresets.tab, isDown: true)
+            graph.sendKey(RemoteKeyboardPresets.tab, isDown: false)
+        } else {
+            graph.sendKey(RemoteKeyboardPresets.leftShift, isDown: true)
+            graph.sendKey(RemoteKeyboardPresets.tab, isDown: true)
+            graph.sendKey(RemoteKeyboardPresets.tab, isDown: false)
+            graph.sendKey(RemoteKeyboardPresets.leftShift, isDown: false)
+        }
+    }
+
+    public func endTrackpadWindowSwitch() {
+        endGestureHeldModifier()
+    }
+
+    /// Three-finger swipe UP -> Windows Task View (Win+Tab) / macOS Mission Control (Ctrl+Up) / Linux Overview.
+    public func triggerTrackpadMissionControl() {
+        switch activeOS {
+        case .windows:
+            sendSingleKey(RemoteKeyboardPresets.tab, activeModifiers: [RemoteKeyboardPresets.leftWin])
+        case .macOS:
+            sendSingleKey(RemoteKeyboardPresets.up, activeModifiers: [RemoteKeyboardPresets.leftCtrl])
+        case .linux:
+            sendSingleKey(RemoteKeyboardPresets.superKey, activeModifiers: [])
+        case .terminal:
+            break
+        }
+    }
+
+    /// Three-finger swipe DOWN -> Windows Show Desktop (Win+D) / macOS App Exposé (Ctrl+Down) / Linux Show Desktop.
+    public func triggerTrackpadShowDesktop() {
+        switch activeOS {
+        case .windows:
+            sendCharacterWithModifiers("d", modifiers: [RemoteKeyboardPresets.leftWin])
+        case .macOS:
+            sendSingleKey(RemoteKeyboardPresets.down, activeModifiers: [RemoteKeyboardPresets.leftCtrl])
+        case .linux:
+            sendCharacterWithModifiers("d", modifiers: [RemoteKeyboardPresets.superKey])
+        case .terminal:
+            break
+        }
+    }
+
+    /// Two-finger pinch zoom -> holds Ctrl (or Cmd on macOS? No, browsers/IDEs on Windows/Linux use Ctrl+Wheel; macOS RDP/VNC browsers also zoom via Ctrl+Wheel or Cmd+/-).
+    public func beginTrackpadPinchZoom() {
+        guard case let .graphical(graph) = engine else { return }
+        endGestureHeldModifier()
+        let mod = RemoteKeyboardPresets.leftCtrl
+        if !heldWireModifiers.values.contains(mod) {
+            graph.sendKey(mod, isDown: true)
+        }
+        gestureHeldModifier = mod
+    }
+
+    public func endTrackpadPinchZoom() {
+        endGestureHeldModifier()
+    }
+
+    private func endGestureHeldModifier() {
+        guard let mod = gestureHeldModifier else { return }
+        gestureHeldModifier = nil
+        if case let .graphical(graph) = engine, !heldWireModifiers.values.contains(mod) {
+            graph.sendKey(mod, isDown: false)
+        }
+    }
+
     private func promoteAllPendingModifierTouchesToHold() {
-        for (id, var touch) in activeModifierTouches where !touch.promotedToHold {
+        for (id, var touch) in activeModifierTouches
+            where !touch.promotedToHold && !touch.promotedToLock && !touch.wasLockedBeforeTouch
+        {
             touch.promotedToHold = true
             activeModifierTouches[id] = touch
             engageContinuousHold(for: touch.cap)
@@ -193,10 +336,11 @@ public final class KeyboardController {
         // If the user is simultaneously holding a modifier with another finger (< 240ms), promote it immediately
         promoteAllPendingModifierTouchesToHold()
 
+        let fnWasActive = fnPhase.isActive
         let usedLatchedFn = (fnPhase == .latched)
         guard let desc = resolvedPhysicalDescriptor(for: keyCap) else { return }
 
-        // Snapshot & consume all one-shot latched modifiers
+        // Snapshot & consume all one-shot latched modifiers (locked & held modifiers stay active)
         let consumedLatched = Array(latchedModifiers.values)
         if !latchedModifiers.isEmpty {
             for id in latchedModifiers.keys {
@@ -219,7 +363,7 @@ public final class KeyboardController {
 
         case let .terminal(term):
             let combinedMods = Set(heldWireModifiers.values).union(consumedLatched)
-            sendTerminalPhysicalKey(keyCap, descriptor: desc, modifiers: combinedMods, terminal: term)
+            sendTerminalPhysicalKey(keyCap, descriptor: desc, modifiers: combinedMods, fnActive: fnWasActive, terminal: term)
 
         case nil:
             break
@@ -233,7 +377,8 @@ public final class KeyboardController {
             graph.sendKey(active.descriptor, isDown: true)
         case let .terminal(term):
             let combinedMods = Set(heldWireModifiers.values).union(active.consumedLatched)
-            sendTerminalPhysicalKey(keyCap, descriptor: active.descriptor, modifiers: combinedMods, terminal: term)
+            let isFnResolved = (keyCap.fnDescriptor != nil && active.descriptor == keyCap.fnDescriptor)
+            sendTerminalPhysicalKey(keyCap, descriptor: active.descriptor, modifiers: combinedMods, fnActive: isFnResolved, terminal: term)
         case nil:
             break
         }
@@ -260,6 +405,7 @@ public final class KeyboardController {
         _ keyCap: KeyCap,
         descriptor: RemoteKeyDescriptor,
         modifiers: Set<RemoteKeyDescriptor>,
+        fnActive: Bool,
         terminal: any TerminalSessionEngine
     ) {
         let ctrlHeld = modifiers.contains(RemoteKeyboardPresets.leftCtrl)
@@ -271,7 +417,7 @@ public final class KeyboardController {
         let shiftHeld = modifiers.contains(RemoteKeyboardPresets.leftShift)
             || modifiers.contains(RemoteKeyboardPresets.rightShift)
 
-        if keyCap.role == .character, !fnPhase.isActive, let base = keyCap.text?.first {
+        if keyCap.role == .character, !fnActive, let base = keyCap.text?.first {
             if ctrlHeld, let scalar = base.lowercased().unicodeScalars.first,
                scalar.value >= 0x61 && scalar.value <= 0x7A {
                 terminal.sendRawData(Data([UInt8(scalar.value - 0x60)]))
@@ -370,10 +516,15 @@ public final class KeyboardController {
             for desc in heldWireModifiers.values {
                 graph.sendKey(desc, isDown: false)
             }
+            if let gestureMod = gestureHeldModifier, !heldWireModifiers.values.contains(gestureMod) {
+                graph.sendKey(gestureMod, isDown: false)
+            }
         }
+        gestureHeldModifier = nil
         activeTargetKeys.removeAll()
         activeModifierTouches.removeAll()
         latchedModifiers.removeAll()
+        lockedModifiers.removeAll()
         heldWireModifiers.removeAll()
         hardwareModifierPhases.removeAll()
         fnPhase = .off

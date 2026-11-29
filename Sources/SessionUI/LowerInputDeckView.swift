@@ -1,13 +1,14 @@
 import SwiftUI
 
 /// Unified lower input deck powering iPhone Duo's bottom screen and docked consoles across all postures.
-/// - Single-row integrated top toolbar combining Remote Quick Actions (left) | Divider | Local Mode & Menu Controls (right).
-/// - Caps the 5-row physical keyboard at its golden ergonomic height (<= 256pt, ~46-48pt/row) with comfortable
-///   breathing room on tall decks while expanding cleanly when pure trackpad lock is engaged.
+/// - Single-row integrated top toolbar combining on-demand zero-popup Phone Paste (`PasteButton`) + Remote Quick Actions (left)
+///   | Divider | Minimal Local Controls (Drag Lock · IME · Collapse · More) (right).
+/// - Bottom ThinkPad-style 3-segment hardware bar: `L | [触控板 / 键盘] | R` for effortless one-thumb mode switching.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
     public let allowCollapse: Bool
     public let onDisconnect: () -> Void
+    @State private var showInputGuide: Bool = false
 
     public init(session: RemoteSessionController, allowCollapse: Bool, onDisconnect: @escaping () -> Void) {
         self.session = session
@@ -54,15 +55,21 @@ public struct LowerInputDeckView: View {
                         )
 
                         if session.isGraphical {
-                            HardwareMouseButtonBar(pointer: session.pointer, compact: !isSpacious)
-                                .frame(height: mouseBarHeight)
-                                .clipShape(RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous)
-                                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
-                                )
-                                .padding(.horizontal, 4)
-                                .padding(.bottom, bottomClearance)
+                            HardwareMouseButtonBar(
+                                pointer: session.pointer,
+                                isTrackpadMode: session.deck.isTrackpadLocked,
+                                compact: !isSpacious
+                            ) {
+                                session.deck.toggleTrackpadLock()
+                            }
+                            .frame(height: mouseBarHeight)
+                            .clipShape(RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous)
+                                    .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                            )
+                            .padding(.horizontal, 4)
+                            .padding(.bottom, bottomClearance)
                         }
                     }
 
@@ -72,7 +79,7 @@ public struct LowerInputDeckView: View {
                         Button {
                             session.deck.showUnifiedDeck(lockTrackpad: false)
                         } label: {
-                            Label("切回统一键鼠", systemImage: "keyboard")
+                            Label("切回物理键盘", systemImage: "keyboard")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .padding(.horizontal, 14)
@@ -87,10 +94,13 @@ public struct LowerInputDeckView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(red: 0.055, green: 0.06, blue: 0.075))
+            .sheet(isPresented: $showInputGuide) {
+                InputGuideSheet()
+            }
         }
     }
 
-    // MARK: - Single-Row Integrated Top Bar (Remote Quick Actions | Divider | Local Mode & Menu)
+    // MARK: - Single-Row Integrated Top Bar (Phone Paste + Remote Quick Actions | Divider | Local Controls)
 
     private func unifiedTopBar(spacious: Bool) -> some View {
         let btnW: CGFloat = spacious ? 36 : 32
@@ -103,9 +113,25 @@ public struct LowerInputDeckView: View {
                 .fill(session.isConnected ? Color.green : Color.orange)
                 .frame(width: 7, height: 7)
 
-            // Left: Remote host quick-action strip (scrollable on narrow screens)
+            // Left: On-demand zero-popup Phone Paste (native SwiftUI PasteButton) + Remote quick actions
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
+                    if session.hasPendingLocalClipboardText && session.isConnected {
+                        PasteButton(payloadType: String.self) { items in
+                            let firstText = items.first
+                            Task { @MainActor in
+                                if let text = firstText {
+                                    session.pasteFromLocalDevice(text)
+                                }
+                            }
+                        }
+                        .labelStyle(.titleAndIcon)
+                        .controlSize(.mini)
+                        .buttonBorderShape(.roundedRectangle(radius: 7))
+                        .tint(.cyan)
+                        .frame(height: btnH)
+                    }
+
                     ForEach(actions) { action in
                         Button {
                             session.keyboard.triggerQuickAction(action)
@@ -131,12 +157,12 @@ public struct LowerInputDeckView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Crisp visual separator between remote actions and local deck controls
+            // Crisp visual separator between remote actions and local controls
             Rectangle()
                 .fill(Color.white.opacity(0.14))
                 .frame(width: 1, height: spacious ? 18 : 14)
 
-            // Right: Fixed local controls (Drag Lock · Unified/Trackpad/IME · Collapse · More)
+            // Right: Streamlined local controls (Drag Lock · System IME · Collapse · More)
             HStack(spacing: spacious ? 5 : 4) {
                 if session.isGraphical {
                     topMicroButton(
@@ -151,41 +177,15 @@ public struct LowerInputDeckView: View {
                     }
                 }
 
-                HStack(spacing: 3) {
-                    topMicroButton(
-                        symbol: "keyboard",
-                        active: session.deck.mode == .unifiedDeck && !session.deck.isTrackpadLocked,
-                        label: "统一键鼠",
-                        width: btnW,
-                        height: btnH,
-                        iconSize: iconSize
-                    ) {
-                        session.deck.showUnifiedDeck(lockTrackpad: false)
-                    }
-
-                    if session.isGraphical {
-                        topMicroButton(
-                            symbol: "rectangle.and.hand.point.up.left",
-                            active: session.deck.mode == .unifiedDeck && session.deck.isTrackpadLocked,
-                            label: "锁定触控板",
-                            width: btnW,
-                            height: btnH,
-                            iconSize: iconSize
-                        ) {
-                            session.deck.toggleTrackpadLock()
-                        }
-                    }
-
-                    topMicroButton(
-                        symbol: "globe",
-                        active: session.deck.mode == .systemKeyboard,
-                        label: "系统输入法",
-                        width: btnW,
-                        height: btnH,
-                        iconSize: iconSize
-                    ) {
-                        session.deck.toggleSystemKeyboard()
-                    }
+                topMicroButton(
+                    symbol: "globe",
+                    active: session.deck.mode == .systemKeyboard,
+                    label: "系统输入法",
+                    width: btnW,
+                    height: btnH,
+                    iconSize: iconSize
+                ) {
+                    session.deck.toggleSystemKeyboard()
                 }
 
                 if allowCollapse {
@@ -262,6 +262,12 @@ public struct LowerInputDeckView: View {
                         }
                     }
                 }
+            }
+
+            Button {
+                showInputGuide = true
+            } label: {
+                Label("键鼠与手势指南", systemImage: "questionmark.circle")
             }
 
             Button {

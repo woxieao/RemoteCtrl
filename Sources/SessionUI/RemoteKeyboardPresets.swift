@@ -4,7 +4,7 @@ import Foundation
 /// OS-specific layouts live in `Sources/Keyboard/BaseKeyboardLayout.swift`.
 public enum RemoteKeyboardPresets {
     public static let escape = RemoteKeyDescriptor(label: "Esc", rdpScancode: 0x01, x11KeySym: 0xFF1B, ansiSequence: "\u{1B}")
-    public static let tab = RemoteKeyDescriptor(label: "Tab", rdpScancode: 0x0F, x11KeySym: 0xFF09, ansiSequence: "\t", isFocusJumpKey: true)
+    public static let tab = RemoteKeyDescriptor(label: "Tab", rdpScancode: 0x0F, x11KeySym: 0xFF09, ansiSequence: "\t")
     public static let capsLock = RemoteKeyDescriptor(label: "Caps", rdpScancode: 0x3A, x11KeySym: 0xFFE5)
 
     public static let leftCtrl = RemoteKeyDescriptor(id: "lctrl", label: "Ctrl", rdpScancode: 0x1D, x11KeySym: 0xFFE3, isModifier: true)
@@ -15,10 +15,10 @@ public enum RemoteKeyboardPresets {
     public static let rightOption = RemoteKeyDescriptor(id: "ropt", label: "⌥", rdpScancode: 0x38, rdpExtended: true, x11KeySym: 0xFFEA, isModifier: true)
     public static let leftShift = RemoteKeyDescriptor(id: "lshift", label: "Shift", rdpScancode: 0x2A, x11KeySym: 0xFFE1, isModifier: true)
     public static let rightShift = RemoteKeyDescriptor(id: "rshift", label: "Shift", rdpScancode: 0x36, x11KeySym: 0xFFE2, isModifier: true)
-    public static let leftWin = RemoteKeyDescriptor(id: "lwin", label: "Win", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
-    public static let leftCmd = RemoteKeyDescriptor(id: "lcmd", label: "⌘", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true, isFocusJumpKey: true)
-    public static let rightCmd = RemoteKeyDescriptor(id: "rcmd", label: "⌘", rdpScancode: 0x5C, rdpExtended: true, x11KeySym: 0xFFE8, isModifier: true, isFocusJumpKey: true)
-    public static let superKey = RemoteKeyDescriptor(id: "super", label: "Super", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true, isFocusJumpKey: true)
+    public static let leftWin = RemoteKeyDescriptor(id: "lwin", label: "Win", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true)
+    public static let leftCmd = RemoteKeyDescriptor(id: "lcmd", label: "⌘", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFE7, isModifier: true)
+    public static let rightCmd = RemoteKeyDescriptor(id: "rcmd", label: "⌘", rdpScancode: 0x5C, rdpExtended: true, x11KeySym: 0xFFE8, isModifier: true)
+    public static let superKey = RemoteKeyDescriptor(id: "super", label: "Super", rdpScancode: 0x5B, rdpExtended: true, x11KeySym: 0xFFEB, isModifier: true)
 
     public static let space = RemoteKeyDescriptor(label: "Space", rdpScancode: 0x39, x11KeySym: 0x0020, ansiSequence: " ")
     public static let backspace = RemoteKeyDescriptor(label: "⌫", rdpScancode: 0x0E, x11KeySym: 0xFF08, ansiSequence: "\u{7F}")

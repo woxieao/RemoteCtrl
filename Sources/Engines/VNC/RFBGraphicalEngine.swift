@@ -144,6 +144,18 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
         }
     }
 
+    public func sendClipboardText(_ text: String) {
+        ioQueue.async { [weak self] in
+            guard let self, let conn = self.connection else { return }
+            let encoded = text.data(using: .isoLatin1) ?? Data(text.utf8)
+            var pkt = Data([6, 0, 0, 0]) // RFC 6143 ClientCutText
+            var lenBE = UInt32(encoded.count).bigEndian
+            withUnsafeBytes(of: &lenBE) { pkt.append(contentsOf: $0) }
+            pkt.append(encoded)
+            self.send(conn: conn, data: pkt)
+        }
+    }
+
     public func requestResize(width: UInt32, height: UInt32, scaleFactor: UInt32) {
         // ExtendedDesktopSize pseudo-encoding can be added here when negotiated.
         _ = (width, height, scaleFactor)

@@ -12,6 +12,7 @@ public struct RemoteSessionView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var session: RemoteSessionController
+    @State private var showInputGuide: Bool = false
     public let onClose: () -> Void
 
     public init(profile: HostProfile, credentials: ConnectionCredentials, onClose: @escaping () -> Void) {
@@ -34,11 +35,11 @@ public struct RemoteSessionView: View {
             .allowsHitTesting(false)
 
             GeometryReader { outerProxy in
-                let regions = extractReservedRegions(from: outerProxy)
+                let divisions = extractDivisionRegions(from: outerProxy)
                 let layout = session.posture.layoutProfile
                 let split = computeSplitMetrics(
                     containerSize: outerProxy.size,
-                    divisions: regions.divisions,
+                    divisions: divisions,
                     layout: layout
                 )
 
@@ -79,8 +80,7 @@ public struct RemoteSessionView: View {
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
                         verticalSizeClass: verticalSizeClass,
-                        divisions: regions.divisions,
-                        occlusions: regions.occlusions
+                        divisions: divisions
                     )
                 }
                 .onChange(of: outerProxy.size) { _, newSize in
@@ -89,18 +89,16 @@ public struct RemoteSessionView: View {
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
                         verticalSizeClass: verticalSizeClass,
-                        divisions: regions.divisions,
-                        occlusions: regions.occlusions
+                        divisions: divisions
                     )
                 }
-                .onChange(of: regions.divisions) { _, newDivisions in
+                .onChange(of: divisions) { _, newDivisions in
                     session.posture.updateGeometry(
                         containerSize: outerProxy.size,
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
                         verticalSizeClass: verticalSizeClass,
-                        divisions: newDivisions,
-                        occlusions: regions.occlusions
+                        divisions: newDivisions
                     )
                 }
             }
@@ -110,8 +108,8 @@ public struct RemoteSessionView: View {
         .statusBarHidden(true)
         .defersSystemGestures(on: .all)
         .modifier(OptionalHingeObserverModifier(posture: session.posture))
-        .onChange(of: session.posture.layoutProfile) { _, newProfile in
-            session.focusEngine.setLaptopFoldedFocus(newProfile.isConsoleDocked)
+        .onChange(of: session.posture.layoutProfile.isConsoleDocked) { _, _ in
+            session.camera.resetOverview()
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -127,12 +125,10 @@ public struct RemoteSessionView: View {
             if session.showDebugHUD {
                 DebugHUDView(
                     protocolKind: session.profile.protocolKind,
-                    camera: session.camera,
-                    focusEngine: session.focusEngine,
+                    desktopSize: session.camera.desktopSize,
                     posture: session.posture,
                     fps: session.frameCoordinator.renderedFPS,
-                    transportSummary: session.transportSummary,
-                    showVisualOverlay: $session.showVisualOverlay
+                    transportSummary: session.transportSummary
                 )
                 .padding(.top, 52)
                 .padding(.horizontal, 12)
@@ -146,6 +142,9 @@ public struct RemoteSessionView: View {
         }
         .onDisappear {
             session.disconnect()
+        }
+        .sheet(isPresented: $showInputGuide) {
+            InputGuideSheet()
         }
     }
 
@@ -200,13 +199,6 @@ public struct RemoteSessionView: View {
                         pointer: session.pointer,
                         frameBridge: session.frameCoordinator
                     )
-                    if session.showVisualOverlay {
-                        DebugVisualOverlayCanvas(
-                            camera: session.camera,
-                            focusEngine: session.focusEngine,
-                            posture: session.posture
-                        )
-                    }
 
                 case .terminal:
                     TerminalViewportView(
@@ -412,6 +404,11 @@ public struct RemoteSessionView: View {
                     }
                 }
                 Button {
+                    showInputGuide = true
+                } label: {
+                    Label("键鼠与手势指南", systemImage: "questionmark.circle")
+                }
+                Button {
                     session.showDebugHUD.toggle()
                 } label: {
                     Label(session.showDebugHUD ? "隐藏诊断日志" : "查看诊断日志", systemImage: "ladybug")
@@ -451,14 +448,11 @@ public struct RemoteSessionView: View {
         onClose()
     }
 
-    private func extractReservedRegions(from proxy: GeometryProxy) -> (divisions: [CGRect], occlusions: [CGRect]) {
+    private func extractDivisionRegions(from proxy: GeometryProxy) -> [CGRect] {
         if #available(iOS 27.1, *) {
-            return (
-                proxy.reservedRegions(kind: .division).map(\.frame),
-                proxy.reservedRegions(kind: .occlusion).map(\.frame)
-            )
+            return proxy.reservedRegions(kind: .division).map(\.frame)
         }
-        return ([], [])
+        return []
     }
 }
 

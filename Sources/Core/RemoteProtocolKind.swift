@@ -34,7 +34,6 @@ public struct ProtocolDescriptor: Sendable {
     public let defaultKeyboardOS: RemoteKeyboardOS
     public let supportsUsername: Bool
     public let supportsDomain: Bool
-    public let supportsAudio: Bool
     public let supportsVideoTuning: Bool
     public let supportsSSHKey: Bool
     public let usernamePlaceholder: String
@@ -62,7 +61,6 @@ public enum RemoteProtocolKind: String, Codable, CaseIterable, Identifiable, Sen
                 defaultKeyboardOS: .windows,
                 supportsUsername: true,
                 supportsDomain: true,
-                supportsAudio: true,
                 supportsVideoTuning: true,
                 supportsSSHKey: false,
                 usernamePlaceholder: "Windows 用户名 / 微软账号",
@@ -79,7 +77,6 @@ public enum RemoteProtocolKind: String, Codable, CaseIterable, Identifiable, Sen
                 defaultKeyboardOS: .linux,
                 supportsUsername: false,
                 supportsDomain: false,
-                supportsAudio: false,
                 supportsVideoTuning: false,
                 supportsSSHKey: false,
                 usernamePlaceholder: "用户名",
@@ -96,7 +93,6 @@ public enum RemoteProtocolKind: String, Codable, CaseIterable, Identifiable, Sen
                 defaultKeyboardOS: .macOS,
                 supportsUsername: true,
                 supportsDomain: false,
-                supportsAudio: false,
                 supportsVideoTuning: false,
                 supportsSSHKey: false,
                 usernamePlaceholder: "macOS 用户名（VNC 密码模式可留空）",
@@ -113,7 +109,6 @@ public enum RemoteProtocolKind: String, Codable, CaseIterable, Identifiable, Sen
                 defaultKeyboardOS: .terminal,
                 supportsUsername: true,
                 supportsDomain: false,
-                supportsAudio: false,
                 supportsVideoTuning: false,
                 supportsSSHKey: true,
                 usernamePlaceholder: "SSH 用户名（如 root / ubuntu）",

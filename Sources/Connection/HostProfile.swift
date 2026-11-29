@@ -150,7 +150,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
     public var codecPreference: VideoCodecPreference
     public var transportPreference: TransportPreference
     public var enableClipboard: Bool
-    public var enableAudio: Bool
     public var enableMultiTouch: Bool
     public var desktopWidth: UInt32
     public var desktopHeight: UInt32
@@ -169,7 +168,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         codecPreference: VideoCodecPreference = .avc444,
         transportPreference: TransportPreference = .tcpOnly,
         enableClipboard: Bool = true,
-        enableAudio: Bool = false,
         enableMultiTouch: Bool = false,
         desktopWidth: UInt32 = 1920,
         desktopHeight: UInt32 = 1200
@@ -187,7 +185,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         self.codecPreference = codecPreference
         self.transportPreference = transportPreference
         self.enableClipboard = enableClipboard
-        self.enableAudio = enableAudio
         self.enableMultiTouch = enableMultiTouch
         self.desktopWidth = desktopWidth
         self.desktopHeight = desktopHeight
@@ -237,7 +234,7 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         case address, portOverride, fallbackAddress, keyboardOSOverride
         case lanEndpoint, wanEndpoint // legacy keys
         case username, domain, sshAuthMethod, codecPreference, transportPreference
-        case enableClipboard, enableAudio, enableMultiTouch, desktopWidth, desktopHeight
+        case enableClipboard, enableMultiTouch, desktopWidth, desktopHeight
     }
 
     public init(from decoder: Decoder) throws {
@@ -251,7 +248,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         codecPreference = try c.decodeIfPresent(VideoCodecPreference.self, forKey: .codecPreference) ?? .avc444
         transportPreference = try c.decodeIfPresent(TransportPreference.self, forKey: .transportPreference) ?? .autoUDP
         enableClipboard = try c.decodeIfPresent(Bool.self, forKey: .enableClipboard) ?? true
-        enableAudio = try c.decodeIfPresent(Bool.self, forKey: .enableAudio) ?? false
         enableMultiTouch = try c.decodeIfPresent(Bool.self, forKey: .enableMultiTouch) ?? false
         desktopWidth = try c.decodeIfPresent(UInt32.self, forKey: .desktopWidth) ?? 1920
         desktopHeight = try c.decodeIfPresent(UInt32.self, forKey: .desktopHeight) ?? 1200
@@ -296,7 +292,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         try c.encode(codecPreference, forKey: .codecPreference)
         try c.encode(transportPreference, forKey: .transportPreference)
         try c.encode(enableClipboard, forKey: .enableClipboard)
-        try c.encode(enableAudio, forKey: .enableAudio)
         try c.encode(enableMultiTouch, forKey: .enableMultiTouch)
         try c.encode(desktopWidth, forKey: .desktopWidth)
         try c.encode(desktopHeight, forKey: .desktopHeight)

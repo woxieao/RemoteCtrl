@@ -77,7 +77,6 @@ public struct RemoteKeyDescriptor: Identifiable, Hashable, Sendable {
     public let x11KeySym: UInt32
     public let ansiSequence: String?
     public let isModifier: Bool
-    public let isFocusJumpKey: Bool
 
     public init(
         id: String? = nil,
@@ -86,8 +85,7 @@ public struct RemoteKeyDescriptor: Identifiable, Hashable, Sendable {
         rdpExtended: Bool = false,
         x11KeySym: UInt32,
         ansiSequence: String? = nil,
-        isModifier: Bool = false,
-        isFocusJumpKey: Bool = false
+        isModifier: Bool = false
     ) {
         self.id = id ?? label
         self.label = label
@@ -96,7 +94,6 @@ public struct RemoteKeyDescriptor: Identifiable, Hashable, Sendable {
         self.x11KeySym = x11KeySym
         self.ansiSequence = ansiSequence
         self.isModifier = isModifier
-        self.isFocusJumpKey = isFocusJumpKey
     }
 }
 
@@ -109,7 +106,6 @@ public struct EngineCapabilities: OptionSet, Sendable {
     public static let dynamicResize = EngineCapabilities(rawValue: 1 << 0)
     public static let nativeMultiTouch = EngineCapabilities(rawValue: 1 << 1)
     public static let clipboardSync = EngineCapabilities(rawValue: 1 << 2)
-    public static let remoteAudio = EngineCapabilities(rawValue: 1 << 3)
     public static let udpTransport = EngineCapabilities(rawValue: 1 << 4)
     public static let hardwareCursor = EngineCapabilities(rawValue: 1 << 5)
 }
@@ -160,6 +156,7 @@ public protocol GraphicalDesktopEngine: RemoteSessionEngine {
     func sendKey(_ key: RemoteKeyDescriptor, isDown: Bool)
     func sendCombo(modifier: RemoteKeyDescriptor, asciiChar: Character)
     func sendText(_ text: String)
+    func sendClipboardText(_ text: String)
     func requestResize(width: UInt32, height: UInt32, scaleFactor: UInt32)
     func sendTouchBegin(id: Int32, x: Int32, y: Int32)
     func sendTouchUpdate(id: Int32, x: Int32, y: Int32)

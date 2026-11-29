@@ -4,6 +4,7 @@ import UIKit
 @MainActor
 public enum HapticFeedback {
     private static let rigid = UIImpactFeedbackGenerator(style: .rigid)
+    private static let heavy = UIImpactFeedbackGenerator(style: .heavy)
     private static let soft = UIImpactFeedbackGenerator(style: .soft)
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
@@ -11,6 +12,7 @@ public enum HapticFeedback {
 
     public static func prepareAll() {
         rigid.prepare()
+        heavy.prepare()
         soft.prepare()
         light.prepare()
         medium.prepare()
@@ -57,13 +59,23 @@ public enum HapticFeedback {
         rigid.prepare()
     }
 
-    /// Crisp detent fired after holding a modifier >= 240ms (entering continuous multi-combo hold).
-    public static func modifierHoldEngaged() {
-        rigid.impactOccurred(intensity: 0.78)
-        soft.prepare()
+    /// Crisp mechanical click-clack detent fired when long-pressing a modifier locks it.
+    public static func modifierLocked() {
+        rigid.impactOccurred(intensity: 0.95)
+        heavy.prepare()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(55))
+            heavy.impactOccurred(intensity: 0.65)
+            soft.prepare()
+        }
     }
 
-    /// Subtle spring rebound when releasing a continuously held modifier.
+    /// Clean spring rebound when tapping a locked modifier to unlock it.
+    public static func modifierUnlocked() {
+        soft.impactOccurred(intensity: 0.62)
+    }
+
+    /// Subtle spring rebound when releasing a two-hand simultaneously held modifier.
     public static func modifierHoldReleased() {
         soft.impactOccurred(intensity: 0.45)
     }

@@ -15,15 +15,12 @@ public final class PointerController {
 
     public var desktopSize: CGSize = CGSize(width: 1920, height: 1200)
 
-    /// Invoked whenever remote cursor coordinate updates (keeps renderer & focus tracker in sync).
-    public var onPositionUpdated: (@MainActor (CGPoint) -> Void)?
-
     private weak var engine: (any GraphicalDesktopEngine)?
     private var activeBehavior: any PointerBehavior = TrackpadPointerBehavior()
-    private var leftPressOrigin: CGPoint = .zero
     private var tapHoldDragActive: Bool = false
     private var scrollResidualX: CGFloat = 0
     private var scrollResidualY: CGFloat = 0
+    private var pinchResidual: CGFloat = 0
 
     public init() {}
 
@@ -34,7 +31,6 @@ public final class PointerController {
 
     public func syncRemotePositionFromServer(_ point: CGPoint) {
         remotePosition = clamped(point)
-        onPositionUpdated?(remotePosition)
     }
 
     public func setMode(_ nextMode: PointerInputMode) {
@@ -102,10 +98,6 @@ public final class PointerController {
         activeBehavior.handleViewportSinglePanEnded(controller: self)
     }
 
-    public func handleViewportLongPressBegan(at remotePoint: CGPoint) {
-        activeBehavior.handleViewportLongPressBegan(at: remotePoint, controller: self)
-    }
-
     // MARK: - Precision Trackpad & Hardware Mouse Buttons
 
     public func moveCursorByTrackpad(translation: CGPoint, velocity: CGPoint, sensitivity: CGFloat = 1.0) {
@@ -116,14 +108,12 @@ public final class PointerController {
             y: remotePosition.y + translation.y * accel
         ))
         remotePosition = next
-        onPositionUpdated?(next)
         sendMove(to: next)
     }
 
     public func moveCursorAbsolute(to remotePoint: CGPoint) {
         let next = clamped(remotePoint)
         remotePosition = next
-        onPositionUpdated?(next)
         sendMove(to: next)
     }
 
@@ -135,7 +125,7 @@ public final class PointerController {
 
     public func endTrackpadPan() {
         if dragLockEnabled && isLeftButtonHeld {
-            releaseButton(.left, emitShortClickIfStationary: false)
+            releaseButton(.left)
         }
     }
 
@@ -150,7 +140,7 @@ public final class PointerController {
     public func endTapHoldDrag() {
         guard tapHoldDragActive else { return }
         tapHoldDragActive = false
-        releaseButton(.left, emitShortClickIfStationary: false)
+        releaseButton(.left)
     }
 
     public func pressPhysicalButton(_ button: MouseButton) {
@@ -158,7 +148,7 @@ public final class PointerController {
     }
 
     public func releasePhysicalButton(_ button: MouseButton) {
-        releaseButton(button, emitShortClickIfStationary: button == .left)
+        releaseButton(button)
     }
 
     public func pressButton(_ button: MouseButton, haptic: ButtonHapticStyle) {
@@ -166,10 +156,11 @@ public final class PointerController {
         case .left:
             guard !isLeftButtonHeld else { return }
             isLeftButtonHeld = true
-            leftPressOrigin = remotePosition
         case .right:
             guard !isRightButtonHeld else { return }
             isRightButtonHeld = true
+        case .middle:
+            break
         }
         sendButton(button, isDown: true)
         switch haptic {
@@ -179,8 +170,7 @@ public final class PointerController {
         }
     }
 
-    public func releaseButton(_ button: MouseButton, emitShortClickIfStationary: Bool) {
-        _ = emitShortClickIfStationary
+    public func releaseButton(_ button: MouseButton) {
         switch button {
         case .left:
             guard isLeftButtonHeld else { return }
@@ -192,6 +182,8 @@ public final class PointerController {
             isRightButtonHeld = false
             sendButton(.right, isDown: false)
             HapticFeedback.mouseUp()
+        case .middle:
+            sendButton(.middle, isDown: false)
         }
     }
 
@@ -205,12 +197,37 @@ public final class PointerController {
             HapticFeedback.rightClick()
             sendButton(.right, isDown: true)
             sendButton(.right, isDown: false)
+        case .middle:
+            HapticFeedback.keyTap()
+            sendButton(.middle, isDown: true)
+            sendButton(.middle, isDown: false)
         }
     }
 
     public func resetScrollAccumulator() {
         scrollResidualX = 0
         scrollResidualY = 0
+    }
+
+    public func resetPinchAccumulator() {
+        pinchResidual = 0
+    }
+
+    /// Sends wheel ticks paired with a held Ctrl modifier for laptop-style two-finger pinch zoom.
+    /// Positive `spanDelta` (fingers spreading apart) zooms IN (positive wheel).
+    public func sendPinchZoom(spanDelta: CGFloat) {
+        guard let engine else { return }
+        pinchResidual += spanDelta * 2.8
+        let stepThreshold: CGFloat = 34.0
+        guard abs(pinchResidual) >= stepThreshold else { return }
+
+        let x = UInt16(clamping: Int(remotePosition.x))
+        let y = UInt16(clamping: Int(remotePosition.y))
+        while abs(pinchResidual) >= stepThreshold {
+            let zoomIn = pinchResidual > 0
+            pinchResidual -= zoomIn ? stepThreshold : -stepThreshold
+            engine.sendScroll(delta: zoomIn ? 120 : -120, horizontal: false, x: x, y: y)
+        }
     }
 
     public func scroll(delta: CGPoint) {

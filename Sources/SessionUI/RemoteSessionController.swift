@@ -14,7 +14,6 @@ public final class RemoteSessionController {
 
     public let activeEngine: ActiveSessionEngine
     public let camera = ViewportCamera()
-    public let focusEngine = FocusAnchorEngine()
     public let frameCoordinator = MetalFrameCoordinator()
     public let terminalBuffer = TerminalBuffer()
     public let posture = DevicePostureCoordinator()
@@ -24,17 +23,19 @@ public final class RemoteSessionController {
 
     public var terminalFontSize: CGFloat = 14
     public var showDebugHUD: Bool = false
-    public var showVisualOverlay: Bool = false
 
     public private(set) var isConnected: Bool = false
     public private(set) var isReconnecting: Bool = false
     public private(set) var reconnectAttempt: Int = 0
     public private(set) var statusMessage: String = "正在连接..."
     public private(set) var transportSummary: String = "连接中"
+    /// True when the local iPhone pasteboard contains unsynced text (checked via zero-popup `changeCount` + `hasStrings`).
+    public private(set) var hasPendingLocalClipboardText: Bool = false
 
     private let displayReconciler = DisplayViewportReconciler()
     private let netWatcher = NetworkPathWatcher()
     private let liveActivity = SessionLiveActivityManager()
+    private var lastSyncedPasteboardChangeCount: Int = -1
     private var activeEndpointIndex: Int = 0
     private var userInitiatedDisconnect: Bool = false
     private var hasEverConnected: Bool = false
@@ -59,7 +60,6 @@ public final class RemoteSessionController {
     }
 
     private func wireSubcontrollers() {
-        focusEngine.bind(camera: camera)
         camera.desktopSize = CGSize(width: CGFloat(profile.desktopWidth), height: CGFloat(profile.desktopHeight))
         pointer.desktopSize = camera.desktopSize
 
@@ -75,10 +75,6 @@ public final class RemoteSessionController {
         }
         keyboard.attach(engine: activeEngine)
 
-        pointer.onPositionUpdated = { [weak self] point in
-            self?.focusEngine.recordPointerMove(point)
-        }
-
         HapticFeedback.prepareAll()
     }
 
@@ -93,6 +89,7 @@ public final class RemoteSessionController {
     public func startSessionLoop() async {
         UIApplication.shared.isIdleTimerDisabled = true
         userInitiatedDisconnect = false
+        refreshLocalClipboardIndicator()
 
         liveActivity.start(
             hostName: profile.name,
@@ -145,9 +142,56 @@ public final class RemoteSessionController {
 
     public func handleScenePhaseActive() {
         liveActivity.endBackgroundGracePeriod()
+        refreshLocalClipboardIndicator()
         guard !userInitiatedDisconnect, !isConnected, hasStartedInitialConnect else { return }
         DiagnosticLog.shared.log(.info, category: "Session", "回到前台检测到断线 -> 立即自动重连")
         reconnectNow()
+    }
+
+    // MARK: - Bidirectional Zero-Popup Clipboard Sync
+
+    /// Checks whether the phone pasteboard changed without reading `.string` (100% zero iOS permission prompt).
+    public func refreshLocalClipboardIndicator() {
+        guard profile.enableClipboard else {
+            hasPendingLocalClipboardText = false
+            return
+        }
+        let pb = UIPasteboard.general
+        if pb.changeCount != lastSyncedPasteboardChangeCount && pb.hasStrings {
+            hasPendingLocalClipboardText = true
+        } else if !pb.hasStrings {
+            hasPendingLocalClipboardText = false
+        }
+    }
+
+    /// Invoked by native SwiftUI `PasteButton` (zero iOS system prompt): syncs local phone text into remote
+    /// clipboard via CLIPRDR/RFB and immediately triggers remote Paste (Ctrl+V / Cmd+V), or streams text in SSH.
+    public func pasteFromLocalDevice(_ text: String) {
+        guard !text.isEmpty else { return }
+        lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+        hasPendingLocalClipboardText = false
+        HapticFeedback.keyTap()
+
+        switch activeEngine {
+        case let .graphical(graph):
+            if profile.enableClipboard && graph.capabilities.contains(.clipboardSync) {
+                graph.sendClipboardText(text)
+                DiagnosticLog.shared.log(.info, category: "Clipboard", "已同步本机剪贴板到远端 (\(text.count) 字符) 并执行粘贴")
+                let pasteModifier: RemoteKeyDescriptor = (keyboard.activeOS == .macOS)
+                    ? RemoteKeyboardPresets.leftCmd
+                    : RemoteKeyboardPresets.leftCtrl
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(95))
+                    guard self.isConnected else { return }
+                    graph.sendCombo(modifier: pasteModifier, asciiChar: "v")
+                }
+            } else {
+                graph.sendText(text)
+            }
+
+        case let .terminal(term):
+            term.sendText(text)
+        }
     }
 
     public func reconnectNow() {
@@ -166,7 +210,6 @@ public final class RemoteSessionController {
         displayReconciler.markDisconnected()
         pointer.releaseAllButtons()
         keyboard.releaseAllKeys()
-        posture.stopObservers()
         netWatcher.stop()
         liveActivity.end()
         activeEngine.base.disconnect()
@@ -242,16 +285,10 @@ public final class RemoteSessionController {
             if Int(camera.desktopSize.width) != packet.width || Int(camera.desktopSize.height) != packet.height {
                 updateDesktopSize(width: packet.width, height: packet.height)
             }
-            let metalDiff = frameCoordinator.uploadFrame(packet, computeDiff: focusEngine.needsMetalFrameDiff)
-            focusEngine.processFrameUpdate(
-                dirtyRect: packet.dirtyRect,
-                metalDiffRect: metalDiff,
-                timestamp: packet.timestamp
-            )
+            frameCoordinator.uploadFrame(packet)
 
         case let .pointerShape(packet):
             frameCoordinator.uploadPointer(packet)
-            focusEngine.recordPointerShape(packet)
 
         case let .pointerMoved(x, y):
             pointer.syncRemotePositionFromServer(CGPoint(x: x, y: y))
@@ -259,6 +296,9 @@ public final class RemoteSessionController {
         case let .clipboardReceived(text):
             if profile.enableClipboard {
                 UIPasteboard.general.string = text
+                lastSyncedPasteboardChangeCount = UIPasteboard.general.changeCount
+                hasPendingLocalClipboardText = false
+                DiagnosticLog.shared.log(.info, category: "Clipboard", "已同步远端剪贴板到本机 (\(text.count) 字符)")
             }
 
         case let .log(level, message):

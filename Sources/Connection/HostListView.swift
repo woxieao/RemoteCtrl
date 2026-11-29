@@ -8,6 +8,7 @@ public struct HostListView: View {
     @State private var editingHost: HostProfile?
     @State private var showNewHostSheet = false
     @State private var showSessionLogSheet = false
+    @State private var showInputGuideSheet = false
     @State private var filterKind: RemoteProtocolKind? = nil
 
     private var filteredHosts: [HostProfile] {
@@ -60,13 +61,20 @@ public struct HostListView: View {
             }
             .navigationTitle("RemoteCtrl")
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
                         showSessionLogSheet = true
                     } label: {
                         Image(systemName: "doc.text.magnifyingglass")
                     }
                     .accessibilityLabel("查看日志")
+
+                    Button {
+                        showInputGuideSheet = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                    .accessibilityLabel("键鼠与手势指南")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -78,6 +86,9 @@ public struct HostListView: View {
             }
             .sheet(isPresented: $showSessionLogSheet) {
                 SessionLogViewerSheet()
+            }
+            .sheet(isPresented: $showInputGuideSheet) {
+                InputGuideSheet()
             }
             .sheet(isPresented: $showNewHostSheet) {
                 HostEditorSheet(profile: HostProfile(), initialPassword: "", initialSSHKey: "") { saved, pwd, key in
@@ -254,12 +265,6 @@ private struct HostEditorSheet: View {
                     }
 
                     TextField("名称（选填，留空使用地址）", text: $profile.name)
-                }
-
-                if descriptor.supportsAudio {
-                    Section {
-                        Toggle("播放远程音频", isOn: $profile.enableAudio)
-                    }
                 }
 
                 if let hint = descriptor.setupHint {

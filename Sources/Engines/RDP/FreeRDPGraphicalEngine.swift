@@ -7,7 +7,6 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
         .dynamicResize,
         .nativeMultiTouch,
         .clipboardSync,
-        .remoteAudio,
         .udpTransport,
         .hardwareCursor
     ]
@@ -42,7 +41,6 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
         opts.desktopHeight = profile.desktopHeight
         opts.desktopScaleFactor = 150
         opts.enableClipboard = profile.enableClipboard
-        opts.enableAudio = profile.enableAudio
         opts.enableMultiTouch = profile.enableMultiTouch
 
         switch profile.codecPreference {
@@ -98,6 +96,10 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
             bridge.sendUnicodeCodeUnit(scalar, isDown: true)
             bridge.sendUnicodeCodeUnit(scalar, isDown: false)
         }
+    }
+
+    public func sendClipboardText(_ text: String) {
+        bridge.sendClipboardText(text)
     }
 
     public func requestResize(width: UInt32, height: UInt32, scaleFactor: UInt32) {
@@ -156,6 +158,10 @@ extension FreeRDPGraphicalEngine: FreeRDPClientBridgeDelegate {
 
     public func bridgeDidMovePointerTo(x: Int32, y: Int32) {
         continuation.yield(.pointerMoved(x: Int(x), y: Int(y)))
+    }
+
+    public func bridgeDidReceiveClipboardText(_ text: String) {
+        continuation.yield(.clipboardReceived(text))
     }
 
     public func bridgeShouldTrustCertificateHost(_ host: String, port: UInt16, commonName: String, fingerprint: String, isMismatch: Bool) -> Bool {

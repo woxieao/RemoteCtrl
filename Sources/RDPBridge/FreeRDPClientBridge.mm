@@ -40,7 +40,12 @@ struct DuoRDPContext {
     uint32_t pendingResizeWidth;
     uint32_t pendingResizeHeight;
     uint32_t pendingResizeScale;
+    bool cliprdrReady;
+    UINT32 clipPendingServerFormatId;
 };
+
+static constexpr UINT32 kDuoCFText = 1;
+static constexpr UINT32 kDuoCFUnicodeText = 13;
 
 struct DuoPointer {
     rdpPointer pointer;
@@ -57,6 +62,7 @@ enum class DuoInputKind : uint8_t {
     Scancode,
     Unicode,
     Resize,
+    ClipboardText,
     TouchBegin,
     TouchUpdate,
     TouchEnd
@@ -87,10 +93,13 @@ struct DuoInputCommand {
     std::mutex _instanceMutex;
     std::mutex _inputMutex;
     std::deque<DuoInputCommand> _inputQueue;
+    std::mutex _clipboardMutex;
+    NSString *_localClipboardText;
 }
 @property (nonatomic, strong, nullable) NSThread *workerThread;
 @property (nonatomic, strong, nullable) DuoRDPConnectionOptions *currentOptions;
 - (void)emitLog:(NSString *)level message:(NSString *)message;
+- (nullable NSString *)copyLocalClipboardText;
 @end
 
 #pragma mark - FreeRDP Pointer Callbacks
@@ -329,6 +338,187 @@ static void duo_send_monitor_layout(DuoRDPContext *ctx, uint32_t width, uint32_t
     ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
 }
 
+#pragma mark - FreeRDP CLIPRDR (MS-RDPECLIP Bidirectional Text Clipboard)
+
+static UINT duo_cliprdr_send_client_capabilities(CliprdrClientContext *cliprdr) {
+    if (!cliprdr || !cliprdr->ClientCapabilities) return CHANNEL_RC_OK;
+    CLIPRDR_GENERAL_CAPABILITY_SET generalCap = { 0 };
+    generalCap.capabilitySetType = CB_CAPSTYPE_GENERAL;
+    generalCap.capabilitySetLength = CB_CAPSTYPE_GENERAL_LEN;
+    generalCap.version = CB_CAPS_VERSION_2;
+    generalCap.generalFlags = CB_USE_LONG_FORMAT_NAMES;
+
+    CLIPRDR_CAPABILITIES caps = { 0 };
+    caps.cCapabilitiesSets = 1;
+    caps.capabilitySets = reinterpret_cast<CLIPRDR_CAPABILITY_SET *>(&generalCap);
+    return cliprdr->ClientCapabilities(cliprdr, &caps);
+}
+
+static UINT duo_cliprdr_send_format_list(CliprdrClientContext *cliprdr, bool advertiseText) {
+    if (!cliprdr || !cliprdr->ClientFormatList) return CHANNEL_RC_OK;
+    CLIPRDR_FORMAT formats[2] = { { 0 }, { 0 } };
+    CLIPRDR_FORMAT_LIST list = { 0 };
+    list.common.msgType = CB_FORMAT_LIST;
+    if (advertiseText) {
+        formats[0].formatId = kDuoCFUnicodeText;
+        formats[0].formatName = nullptr;
+        formats[1].formatId = kDuoCFText;
+        formats[1].formatName = nullptr;
+        list.numFormats = 2;
+        list.formats = formats;
+    } else {
+        list.numFormats = 0;
+        list.formats = nullptr;
+    }
+    return cliprdr->ClientFormatList(cliprdr, &list);
+}
+
+static UINT duo_cliprdr_server_capabilities(CliprdrClientContext *context, const CLIPRDR_CAPABILITIES *capabilities) {
+    (void)context;
+    (void)capabilities;
+    return CHANNEL_RC_OK;
+}
+
+static UINT duo_cliprdr_monitor_ready(CliprdrClientContext *context, const CLIPRDR_MONITOR_READY *monitorReady) {
+    (void)monitorReady;
+    if (!context) return CHANNEL_RC_OK;
+    DuoRDPContext *ctx = static_cast<DuoRDPContext *>(context->custom);
+    const UINT capRc = duo_cliprdr_send_client_capabilities(context);
+    (void)capRc;
+    // Complete CLIPRDR handshake with an empty FormatList so existing Windows clipboard (e.g. copied files) stays intact.
+    const UINT listRc = duo_cliprdr_send_format_list(context, false);
+    (void)listRc;
+    if (ctx) {
+        ctx->cliprdrReady = true;
+    }
+    return CHANNEL_RC_OK;
+}
+
+static UINT duo_cliprdr_server_format_list(CliprdrClientContext *context, const CLIPRDR_FORMAT_LIST *formatList) {
+    if (!context) return CHANNEL_RC_OK;
+    DuoRDPContext *ctx = static_cast<DuoRDPContext *>(context->custom);
+
+    if (context->ClientFormatListResponse) {
+        CLIPRDR_FORMAT_LIST_RESPONSE resp = { 0 };
+        resp.common.msgType = CB_FORMAT_LIST_RESPONSE;
+        resp.common.msgFlags = CB_RESPONSE_OK;
+        const UINT ackRc = context->ClientFormatListResponse(context, &resp);
+        (void)ackRc;
+    }
+
+    if (!ctx || !formatList || !formatList->formats) return CHANNEL_RC_OK;
+
+    UINT32 chosenFormat = 0;
+    for (UINT32 i = 0; i < formatList->numFormats; ++i) {
+        const UINT32 fmtId = formatList->formats[i].formatId;
+        if (fmtId == kDuoCFUnicodeText) {
+            chosenFormat = kDuoCFUnicodeText;
+            break;
+        }
+        if (fmtId == kDuoCFText && chosenFormat == 0) {
+            chosenFormat = kDuoCFText;
+        }
+    }
+
+    // Only pull plain text formats; leave file copies (CF_HDROP) & rich binary objects completely undisturbed on Windows.
+    if (chosenFormat != 0 && context->ClientFormatDataRequest) {
+        ctx->clipPendingServerFormatId = chosenFormat;
+        CLIPRDR_FORMAT_DATA_REQUEST req = { 0 };
+        req.common.msgType = CB_FORMAT_DATA_REQUEST;
+        req.requestedFormatId = chosenFormat;
+        const UINT reqRc = context->ClientFormatDataRequest(context, &req);
+        (void)reqRc;
+    }
+    return CHANNEL_RC_OK;
+}
+
+static UINT duo_cliprdr_server_format_list_response(CliprdrClientContext *context,
+                                                    const CLIPRDR_FORMAT_LIST_RESPONSE *formatListResponse) {
+    (void)context;
+    (void)formatListResponse;
+    return CHANNEL_RC_OK;
+}
+
+static UINT duo_cliprdr_server_format_data_request(CliprdrClientContext *context,
+                                                   const CLIPRDR_FORMAT_DATA_REQUEST *request) {
+    if (!context || !context->ClientFormatDataResponse) return CHANNEL_RC_OK;
+    DuoRDPContext *ctx = static_cast<DuoRDPContext *>(context->custom);
+    CLIPRDR_FORMAT_DATA_RESPONSE resp = { 0 };
+    resp.common.msgType = CB_FORMAT_DATA_RESPONSE;
+
+    @autoreleasepool {
+        NSString *localText = (ctx && ctx->bridge) ? [ctx->bridge copyLocalClipboardText] : nil;
+        if (localText && request && (request->requestedFormatId == kDuoCFUnicodeText || request->requestedFormatId == kDuoCFText)) {
+            NSMutableData *payload = nil;
+            if (request->requestedFormatId == kDuoCFUnicodeText) {
+                NSData *utf16 = [localText dataUsingEncoding:NSUTF16LittleEndianStringEncoding];
+                payload = [NSMutableData dataWithData:utf16 ?: [NSData data]];
+                const uint16_t nul16 = 0;
+                [payload appendBytes:&nul16 length:sizeof(nul16)];
+            } else {
+                NSData *utf8 = [localText dataUsingEncoding:NSUTF8StringEncoding];
+                payload = [NSMutableData dataWithData:utf8 ?: [NSData data]];
+                const uint8_t nul8 = 0;
+                [payload appendBytes:&nul8 length:sizeof(nul8)];
+            }
+            resp.common.msgFlags = CB_RESPONSE_OK;
+            resp.common.dataLen = static_cast<UINT32>(payload.length);
+            resp.requestedFormatData = static_cast<const BYTE *>(payload.bytes);
+            return context->ClientFormatDataResponse(context, &resp);
+        }
+
+        resp.common.msgFlags = CB_RESPONSE_FAIL;
+        resp.common.dataLen = 0;
+        resp.requestedFormatData = nullptr;
+        return context->ClientFormatDataResponse(context, &resp);
+    }
+}
+
+static UINT duo_cliprdr_server_format_data_response(CliprdrClientContext *context,
+                                                    const CLIPRDR_FORMAT_DATA_RESPONSE *response) {
+    if (!context || !response) return CHANNEL_RC_OK;
+    if ((response->common.msgFlags & CB_RESPONSE_OK) == 0) return CHANNEL_RC_OK;
+    if (!response->requestedFormatData || response->common.dataLen == 0) return CHANNEL_RC_OK;
+
+    DuoRDPContext *ctx = static_cast<DuoRDPContext *>(context->custom);
+    if (!ctx || !ctx->bridge || !ctx->bridge.delegate) return CHANNEL_RC_OK;
+
+    @autoreleasepool {
+        NSString *decoded = nil;
+        if (ctx->clipPendingServerFormatId == kDuoCFUnicodeText) {
+            NSUInteger byteLen = static_cast<NSUInteger>(response->common.dataLen);
+            const uint16_t *units = reinterpret_cast<const uint16_t *>(response->requestedFormatData);
+            NSUInteger unitCount = byteLen / 2;
+            while (unitCount > 0 && units[unitCount - 1] == 0) {
+                unitCount--;
+            }
+            if (unitCount > 0) {
+                decoded = [[NSString alloc] initWithBytes:response->requestedFormatData
+                                                   length:unitCount * 2
+                                                 encoding:NSUTF16LittleEndianStringEncoding];
+            }
+        } else if (ctx->clipPendingServerFormatId == kDuoCFText) {
+            NSUInteger byteLen = static_cast<NSUInteger>(response->common.dataLen);
+            const uint8_t *bytes = response->requestedFormatData;
+            while (byteLen > 0 && bytes[byteLen - 1] == 0) {
+                byteLen--;
+            }
+            if (byteLen > 0) {
+                decoded = [[NSString alloc] initWithBytes:bytes length:byteLen encoding:NSUTF8StringEncoding];
+                if (!decoded) {
+                    decoded = [[NSString alloc] initWithBytes:bytes length:byteLen encoding:NSISOLatin1StringEncoding];
+                }
+            }
+        }
+
+        if (decoded && decoded.length > 0) {
+            NSString *normalized = [decoded stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+            [ctx->bridge.delegate bridgeDidReceiveClipboardText:normalized];
+        }
+    }
+    return CHANNEL_RC_OK;
+}
+
 static void duo_on_channel_connected(void *context, const ChannelConnectedEventArgs *e) {
     if (!context || !e || !e->name) return;
     DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(context);
@@ -357,7 +547,16 @@ static void duo_on_channel_connected(void *context, const ChannelConnectedEventA
         [ctx->bridge emitLog:@"INFO" message:@"Channel connected: RDPEI (Native Multi-Touch)"];
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         ctx->cliprdr = static_cast<CliprdrClientContext *>(e->pInterface);
-        [ctx->bridge emitLog:@"INFO" message:@"Channel connected: CLIPRDR (Clipboard)"];
+        if (ctx->cliprdr) {
+            ctx->cliprdr->custom = ctx;
+            ctx->cliprdr->ServerCapabilities = duo_cliprdr_server_capabilities;
+            ctx->cliprdr->MonitorReady = duo_cliprdr_monitor_ready;
+            ctx->cliprdr->ServerFormatList = duo_cliprdr_server_format_list;
+            ctx->cliprdr->ServerFormatListResponse = duo_cliprdr_server_format_list_response;
+            ctx->cliprdr->ServerFormatDataRequest = duo_cliprdr_server_format_data_request;
+            ctx->cliprdr->ServerFormatDataResponse = duo_cliprdr_server_format_data_response;
+        }
+        [ctx->bridge emitLog:@"INFO" message:@"Channel connected: CLIPRDR (双向剪贴板已就绪)"];
     } else {
         freerdp_client_OnChannelConnectedEventHandler(context, e);
     }
@@ -376,7 +575,11 @@ static void duo_on_channel_disconnected(void *context, const ChannelDisconnected
     } else if (strcmp(e->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
         ctx->rdpei = nullptr;
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
+        if (ctx->cliprdr) {
+            ctx->cliprdr->custom = nullptr;
+        }
         ctx->cliprdr = nullptr;
+        ctx->cliprdrReady = false;
     } else {
         freerdp_client_OnChannelDisconnectedEventHandler(context, e);
     }
@@ -575,6 +778,12 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                     ctx->pendingResizeHeight = cmd.height;
                     ctx->pendingResizeScale = cmd.scaleFactor;
                     [self emitLog:@"INFO" message:[NSString stringWithFormat:@"DISP 尚未就绪，暂存分辨率 %ux%u 等待通道连接后补发", cmd.width, cmd.height]];
+                }
+                break;
+            case DuoInputKind::ClipboardText:
+                if (ctx->cliprdr && ctx->cliprdrReady && ctx->cliprdr->ClientFormatList) {
+                    const UINT clipRc = duo_cliprdr_send_format_list(ctx->cliprdr, true);
+                    (void)clipRc;
                 }
                 break;
             case DuoInputKind::TouchBegin:
@@ -900,6 +1109,25 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     [self enqueueInputCommand:cmd];
 }
 
+- (nullable NSString *)copyLocalClipboardText {
+    std::lock_guard<std::mutex> lock(_clipboardMutex);
+    return [_localClipboardText copy];
+}
+
+- (void)sendClipboardText:(NSString *)text {
+    if (!text) return;
+    NSString *crlf = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
+        stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    crlf = [crlf stringByReplacingOccurrencesOfString:@"\n" withString:@"\r\n"];
+    {
+        std::lock_guard<std::mutex> lock(_clipboardMutex);
+        _localClipboardText = [crlf copy];
+    }
+    DuoInputCommand cmd;
+    cmd.kind = DuoInputKind::ClipboardText;
+    [self enqueueInputCommand:cmd];
+}
+
 - (void)requestDesktopResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor {
     DuoInputCommand cmd;
     cmd.kind = DuoInputKind::Resize;
@@ -952,6 +1180,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 - (void)sendScancode:(uint16_t)scancode isDown:(BOOL)isDown isExtended:(BOOL)isExtended {}
 - (void)sendUnicodeCodeUnit:(uint16_t)codeUnit isDown:(BOOL)isDown {}
 - (void)requestDesktopResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor {}
+- (void)sendClipboardText:(NSString *)text { (void)text; }
 - (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
 - (void)sendTouchUpdateWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
 - (void)sendTouchEndWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
