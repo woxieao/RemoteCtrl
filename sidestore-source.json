@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T16:18:27Z",
-      "versionDescription": "feat(deck,ui): 3-tier translucent ambient keyboard-trackpad with instant release, cyan bottom-right Fn legends, single-row top bar, and refined reconnect card",
+      "versionDate": "2026-11-29T16:56:48Z",
+      "versionDescription": "fix: restore KeyCap.symbol helper used by SSH accessory layout",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4086716,
+      "size": 4093182,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "12",
-          "date": "2026-11-29T16:18:27Z",
-          "localizedDescription": "feat(deck,ui): 3-tier translucent ambient keyboard-trackpad with instant release, cyan bottom-right Fn legends, single-row top bar, and refined reconnect card",
+          "buildVersion": "14",
+          "date": "2026-11-29T16:56:48Z",
+          "localizedDescription": "fix: restore KeyCap.symbol helper used by SSH accessory layout",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4086716,
+          "size": 4093182,
           "minOSVersion": "17.0"
         }
       ],
