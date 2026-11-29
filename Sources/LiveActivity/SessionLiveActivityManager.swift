@@ -6,7 +6,7 @@ import UIKit
 /// 30-second iOS background grace task for an active remote desktop session.
 @MainActor
 public final class SessionLiveActivityManager {
-    private var activity: Activity<SessionLiveActivityAttributes>?
+    private var activityID: String?
     private var backgroundTaskID: UIBackgroundTaskIdentifier = .invalid
 
     public init() {}
@@ -21,13 +21,6 @@ public final class SessionLiveActivityManager {
     ) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
 
-        // Clean up any stale activities from previous crashed/terminated sessions
-        for existing in Activity<SessionLiveActivityAttributes>.activities {
-            Task {
-                await existing.end(nil, dismissalPolicy: .immediate)
-            }
-        }
-
         let attributes = SessionLiveActivityAttributes(
             hostName: hostName,
             address: address,
@@ -38,45 +31,35 @@ public final class SessionLiveActivityManager {
             statusText: statusText,
             transportLabel: transportLabel
         )
-        let content = ActivityContent(state: state, staleDate: nil)
 
-        do {
-            activity = try Activity.request(
-                attributes: attributes,
-                content: content,
-                pushType: nil
-            )
-        } catch {
-            DiagnosticLog.shared.log(.warn, category: "LiveActivity", "灵动岛启动失败: \(error.localizedDescription)")
+        Task { [weak self] in
+            let result = await Self.restartActivity(attributes: attributes, state: state)
+            switch result {
+            case let .success(id):
+                self?.activityID = id
+            case let .failure(error):
+                DiagnosticLog.shared.log(.warn, category: "LiveActivity", "灵动岛启动失败: \(error.localizedDescription)")
+            }
         }
     }
 
     public func update(isConnected: Bool, statusText: String, transportLabel: String) {
-        guard let activity else { return }
+        guard let id = activityID else { return }
         let state = SessionLiveActivityAttributes.ContentState(
             isConnected: isConnected,
             statusText: statusText,
             transportLabel: transportLabel
         )
-        let content = ActivityContent(state: state, staleDate: nil)
         Task {
-            await activity.update(content)
+            await Self.updateActivity(id: id, state: state)
         }
     }
 
     public func end() {
         endBackgroundGracePeriod()
-        let current = activity
-        activity = nil
-        if let current {
-            Task {
-                await current.end(nil, dismissalPolicy: .immediate)
-            }
-        }
-        for remaining in Activity<SessionLiveActivityAttributes>.activities {
-            Task {
-                await remaining.end(nil, dismissalPolicy: .immediate)
-            }
+        activityID = nil
+        Task {
+            await Self.endAllActivities()
         }
     }
 
@@ -96,5 +79,39 @@ public final class SessionLiveActivityManager {
         let id = backgroundTaskID
         backgroundTaskID = .invalid
         UIApplication.shared.endBackgroundTask(id)
+    }
+
+    // MARK: - Nonisolated ActivityKit Operations (Swift 6 Region-Safe)
+
+    private nonisolated static func restartActivity(
+        attributes: SessionLiveActivityAttributes,
+        state: SessionLiveActivityAttributes.ContentState
+    ) async -> Result<String, Error> {
+        for existing in Activity<SessionLiveActivityAttributes>.activities {
+            await existing.end(nil, dismissalPolicy: .immediate)
+        }
+        do {
+            let content = ActivityContent(state: state, staleDate: nil)
+            let created = try Activity.request(attributes: attributes, content: content, pushType: nil)
+            return .success(created.id)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    private nonisolated static func updateActivity(
+        id: String,
+        state: SessionLiveActivityAttributes.ContentState
+    ) async {
+        let content = ActivityContent(state: state, staleDate: nil)
+        for act in Activity<SessionLiveActivityAttributes>.activities where act.id == id {
+            await act.update(content)
+        }
+    }
+
+    private nonisolated static func endAllActivities() async {
+        for remaining in Activity<SessionLiveActivityAttributes>.activities {
+            await remaining.end(nil, dismissalPolicy: .immediate)
+        }
     }
 }

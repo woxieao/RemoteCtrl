@@ -36,15 +36,15 @@ public final class HardwareLaptopKeyboardUIView: UIView {
 
     private final class ActiveTouch {
         let cap: KeyCap
-        var repeatTimer: Timer?
+        var repeatTask: Task<Void, Never>?
 
         init(cap: KeyCap) {
             self.cap = cap
         }
 
         func cancelRepeat() {
-            repeatTimer?.invalidate()
-            repeatTimer = nil
+            repeatTask?.cancel()
+            repeatTask = nil
         }
     }
 
@@ -247,19 +247,12 @@ public final class HardwareLaptopKeyboardUIView: UIView {
     private func scheduleRepeatIfNeeded(for touchKey: ObjectIdentifier, cap: KeyCap) {
         guard cap.repeatable else { return }
         guard let active = activeTouches[touchKey] else { return }
-        active.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.36, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, let current = self.activeTouches[touchKey] else { return }
+        active.repeatTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(360))
+            while !Task.isCancelled {
+                guard let self, self.activeTouches[touchKey] != nil else { return }
                 self.keyboard.physicalKeyRepeat(cap)
-                current.repeatTimer = Timer.scheduledTimer(withTimeInterval: 0.055, repeats: true) { [weak self] timer in
-                    MainActor.assumeIsolated {
-                        guard let self, self.activeTouches[touchKey] != nil else {
-                            timer.invalidate()
-                            return
-                        }
-                        self.keyboard.physicalKeyRepeat(cap)
-                    }
-                }
+                try? await Task.sleep(for: .milliseconds(55))
             }
         }
     }
