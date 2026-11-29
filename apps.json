@@ -1,0 +1,46 @@
+{
+  "name": "DuoRDP / RemoteCtrl",
+  "subtitle": "Multi-protocol adaptive iOS remote client (RDP / VNC / Apple ARD / SSH)",
+  "description": "FreeRDP 3.33.1 + VideoToolbox H.264/AVC444, VNC/ARD & SSH client for iPhone, iPad & iPhone Duo.",
+  "identifier": "com.remotectrl.source",
+  "sourceURL": "https://raw.githubusercontent.com/woxieao/RemoteCtrl/master/apps.json",
+  "iconURL": "https://raw.githubusercontent.com/woxieao/RemoteCtrl/master/Resources/icon.png",
+  "tintColor": "#0A84FF",
+  "userInfo": {},
+  "apps": [
+    {
+      "name": "DuoRDP",
+      "bundleIdentifier": "com.remotectrl.duordp",
+      "developerName": "woxieao",
+      "subtitle": "RDP / VNC / Apple ARD / SSH Client",
+      "localizedDescription": "Adaptive remote desktop & terminal client for iPhone, iPad and iPhone Duo.",
+      "iconURL": "https://raw.githubusercontent.com/woxieao/RemoteCtrl/master/Resources/icon.png",
+      "tintColor": "#0A84FF",
+      "category": "utilities",
+      "screenshotURLs": [],
+      "version": "0.1.0",
+      "versionDate": "2026-11-29T12:15:00Z",
+      "versionDescription": "Fix FreeRDP 3 static channel registration (0x00020001) and add wLog diagnostics.",
+      "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
+      "size": 3731004,
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-11-29T12:15:00Z",
+          "localizedDescription": "Fix FreeRDP 3 static channel registration (0x00020001) and add wLog diagnostics.",
+          "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
+          "size": 3731004,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSLocalNetworkUsageDescription": "Discover and connect to RDP, VNC, Apple Remote Desktop, and SSH hosts on your local network."
+        }
+      }
+    }
+  ],
+  "news": []
+}
