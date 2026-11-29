@@ -19,18 +19,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T15:45:11Z",
-      "versionDescription": "feat(deck,display): unified morphing keyboard-trackpad deck and persistent MTKView fold resize fixes",
+      "versionDate": "2026-11-29T16:06:13Z",
+      "versionDescription": "feat(display,deck,ux): desired-vs-actual DisplayViewportReconciler, game-grade edge deferral, dynamic Shift/Fn keycaps, golden deck ratio",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4060346,
+      "size": 4052240,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "10",
-          "date": "2026-11-29T15:45:11Z",
-          "localizedDescription": "feat(deck,display): unified morphing keyboard-trackpad deck and persistent MTKView fold resize fixes",
+          "buildVersion": "11",
+          "date": "2026-11-29T16:06:13Z",
+          "localizedDescription": "feat(display,deck,ux): desired-vs-actual DisplayViewportReconciler, game-grade edge deferral, dynamic Shift/Fn keycaps, golden deck ratio",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4060346,
+          "size": 4052240,
           "minOSVersion": "17.0"
         }
       ],
