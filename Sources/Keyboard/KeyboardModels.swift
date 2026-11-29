@@ -151,6 +151,10 @@ public struct KeyCap: Identifiable, Sendable {
             repeatable: repeatable
         )
     }
+
+    public static func symbol(_ text: String) -> KeyCap {
+        KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text, repeatable: true)
+    }
 }
 
 public struct KeyboardRow: Identifiable, Sendable {
