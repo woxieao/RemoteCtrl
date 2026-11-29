@@ -170,6 +170,10 @@ public final class KeyboardController {
         }
     }
 
+    public func promotePendingModifiersForPointerAction() {
+        promoteAllPendingModifierTouchesToHold()
+    }
+
     private func promoteAllPendingModifierTouchesToHold() {
         for (id, var touch) in activeModifierTouches where !touch.promotedToHold {
             touch.promotedToHold = true

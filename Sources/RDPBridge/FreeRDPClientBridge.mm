@@ -236,7 +236,9 @@ static BOOL duo_desktop_resize(rdpContext *context) {
     if (!context || !context->gdi || !context->settings) return FALSE;
     const UINT32 w = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
     const UINT32 h = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight);
-    if (!gdi_resize(context->gdi, w, h)) return FALSE;
+    if (static_cast<UINT32>(context->gdi->width) != w || static_cast<UINT32>(context->gdi->height) != h) {
+        if (!gdi_resize(context->gdi, w, h)) return FALSE;
+    }
 
     DuoRDPContext *ctx = reinterpret_cast<DuoRDPContext *>(context);
     if (ctx->bridge) {
@@ -249,6 +251,7 @@ static BOOL duo_desktop_resize(rdpContext *context) {
 
 static std::mutex gLastWLogErrorMutex;
 static NSString *gLastWLogError = nil;
+static __weak FreeRDPClientBridge *gActiveLogBridge = nil;
 
 static BOOL duo_wlog_message(const wLogMessage *msg) {
     if (!msg || !msg->TextString) return TRUE;
@@ -257,8 +260,15 @@ static BOOL duo_wlog_message(const wLogMessage *msg) {
             NSString *line = [[NSString alloc] initWithFormat:@"[%s] %s",
                               msg->PrefixString ? msg->PrefixString : "freerdp",
                               msg->TextString];
-            std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
-            gLastWLogError = line;
+            FreeRDPClientBridge *activeBridge = nil;
+            {
+                std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+                gLastWLogError = line;
+                activeBridge = gActiveLogBridge;
+            }
+            if (activeBridge) {
+                [activeBridge emitLog:@"WARN" message:[NSString stringWithFormat:@"FreeRDP: %@", line]];
+            }
         }
     }
     return TRUE;
@@ -521,8 +531,8 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 break;
             case DuoInputKind::Resize:
                 if (ctx->disp && ctx->disp->SendMonitorLayout) {
-                    uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, cmd.width)) & ~1u;
-                    uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, cmd.height)) & ~1u;
+                    uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, cmd.width)) & ~3u;
+                    uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, cmd.height)) & ~3u;
                     uint32_t scale = std::max<uint32_t>(100, std::min<uint32_t>(200, cmd.scaleFactor));
                     DISPLAY_CONTROL_MONITOR_LAYOUT layout = { 0 };
                     layout.Flags = DISPLAY_CONTROL_MONITOR_PRIMARY;
@@ -530,9 +540,11 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                     layout.Top = 0;
                     layout.Width = safeW;
                     layout.Height = safeH;
-                    layout.PhysicalWidth = safeW;
-                    layout.PhysicalHeight = safeH;
-                    layout.Orientation = safeW >= safeH ? ORIENTATION_LANDSCAPE : ORIENTATION_PORTRAIT;
+                    // Per [MS-RDPEDISP]: PhysicalWidth/Height are in millimeters (0 = auto),
+                    // and Orientation is 0° rotation (ORIENTATION_LANDSCAPE) even when Height > Width.
+                    layout.PhysicalWidth = 0;
+                    layout.PhysicalHeight = 0;
+                    layout.Orientation = ORIENTATION_LANDSCAPE;
                     layout.DesktopScaleFactor = scale;
                     layout.DeviceScaleFactor = 100;
                     ctx->disp->SendMonitorLayout(ctx->disp, 1, &layout);
@@ -595,9 +607,13 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         duo_init_freerdp_once();
         duo_clear_last_wlog_error();
+        {
+            std::lock_guard<std::mutex> lock(gLastWLogErrorMutex);
+            gActiveLogBridge = self;
+        }
 
-        uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, opts.desktopWidth)) & ~1u;
-        uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, opts.desktopHeight)) & ~1u;
+        uint32_t safeW = std::max<uint32_t>(640, std::min<uint32_t>(3840, opts.desktopWidth)) & ~3u;
+        uint32_t safeH = std::max<uint32_t>(480, std::min<uint32_t>(2400, opts.desktopHeight)) & ~3u;
         uint32_t safeScale = opts.desktopScaleFactor >= 100 ? std::min<uint32_t>(200, opts.desktopScaleFactor) : 150;
 
         [self emitLog:@"INFO" message:[NSString stringWithFormat:@"Connecting to %@:%u (%ux%u @%u%%, %@)",

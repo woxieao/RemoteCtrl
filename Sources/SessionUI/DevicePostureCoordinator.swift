@@ -12,6 +12,9 @@ public final class DevicePostureCoordinator {
     public private(set) var hasHardwareHinge: Bool = false
     public private(set) var divisionRegions: [CGRect] = []
     public private(set) var occlusionRegions: [CGRect] = []
+    /// Cached physical hinge gap height once observed from `reservedRegions(.division)` so subsequent
+    /// folds compute the exact final viewport height on the first frame without a double resize.
+    public private(set) var cachedHorizontalHingeGap: CGFloat = 0
     public private(set) var keyboardHeight: CGFloat = 0
 
     /// User-toggled bottom drawer on standard non-foldable iPhones or flat displays.
@@ -61,6 +64,11 @@ public final class DevicePostureCoordinator {
         lastVClass = verticalSizeClass
         divisionRegions = divisions
         occlusionRegions = occlusions
+        if let horizontalHinge = divisions.first(where: {
+            $0.width > $0.height && $0.minY > 60 && $0.maxY < containerSize.height - 60 && $0.height > 2
+        }) {
+            cachedHorizontalHingeGap = horizontalHinge.height
+        }
         recomputeLayout()
     }
 

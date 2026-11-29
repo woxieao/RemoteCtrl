@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Pure declarative layout container for an active remote session.
+/// - Keeps a single persistent `MetalViewportView` across fold/unfold transitions so the `MTKView`
+///   is never torn down or flashed blank when docking/undocking the lower input deck.
 /// - Edge-to-edge full-screen rendering with `.ignoresSafeArea(.all)` + `.ignoresSafeArea(.keyboard)`
-///   so summoning the iOS/Sogou system keyboard never squishes the viewport or triggers remote display resize.
-/// - Game-grade `.defersSystemGestures(on: .all)` so accidental edge swipes require 2 swipes to leave the app.
+///   and game-grade `.defersSystemGestures(on: .all)`.
 public struct RemoteSessionView: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -35,16 +36,41 @@ public struct RemoteSessionView: View {
             GeometryReader { outerProxy in
                 let regions = extractReservedRegions(from: outerProxy)
                 let layout = session.posture.layoutProfile
+                let split = computeSplitMetrics(
+                    containerSize: outerProxy.size,
+                    divisions: regions.divisions,
+                    layout: layout
+                )
 
-                Group {
-                    if layout.isConsoleDocked {
-                        nonOverlappingSplitView(
-                            containerSize: outerProxy.size,
-                            divisions: regions.divisions,
-                            layout: layout
-                        )
-                    } else {
-                        fullScreenLayout(safeInsets: outerProxy.safeAreaInsets)
+                ZStack(alignment: .top) {
+                    // Single persistent VStack keeps `sessionViewportPane` (and its MTKView) alive across all postures
+                    VStack(spacing: 0) {
+                        sessionViewportPane
+                            .frame(maxWidth: .infinity)
+                            .frame(height: split.isDocked ? split.topHeight : nil)
+                            .frame(maxHeight: split.isDocked ? split.topHeight : .infinity)
+                            .clipped()
+
+                        if split.isDocked {
+                            if split.hingeGap > 0 {
+                                Color.black.frame(height: split.hingeGap)
+                            }
+
+                            LowerInputDeckView(
+                                session: session,
+                                allowCollapse: layout.consolePlacement != .nativeFoldSplit,
+                                onDisconnect: closeSession
+                            )
+                            .frame(maxWidth: .infinity)
+                            .frame(height: split.bottomHeight)
+                            .clipped()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+
+                    if !split.isDocked {
+                        minimalFloatingPill(safeInsets: outerProxy.safeAreaInsets)
                     }
                 }
                 .onAppear {
@@ -124,66 +150,43 @@ public struct RemoteSessionView: View {
         }
     }
 
-    // MARK: - Single-Screen Full-Bleed Layout (Unfolded Duo / iPhone / Flat iPad)
+    // MARK: - Split Metrics (Uses Cached Hinge Gap to Prevent Double Resize on Subsequent Folds)
 
-    private func fullScreenLayout(safeInsets: EdgeInsets) -> some View {
-        ZStack {
-            // Viewport remains 100% full-bleed even when iOS system keyboard is active (zero remote resize churn)
-            sessionViewportPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            VStack {
-                minimalFloatingPill(safeInsets: safeInsets)
-                Spacer()
-            }
-        }
-    }
-
-    // MARK: - Strict Non-Overlapping Split (Zero Bottom-Screen Occlusion on Duo Fold)
-
-    private func nonOverlappingSplitView(
-        containerSize: CGSize,
-        divisions: [CGRect],
-        layout: AdaptiveLayoutProfile
-    ) -> some View {
-        let totalH = max(1, containerSize.height)
-        let horizontalHinge = divisions.first { $0.width > $0.height && $0.minY > 60 && $0.maxY < totalH - 60 }
-
+    private struct SplitMetrics {
+        let isDocked: Bool
         let topHeight: CGFloat
         let hingeGap: CGFloat
         let bottomHeight: CGFloat
+    }
+
+    private func computeSplitMetrics(
+        containerSize: CGSize,
+        divisions: [CGRect],
+        layout: AdaptiveLayoutProfile
+    ) -> SplitMetrics {
+        guard layout.isConsoleDocked else {
+            return SplitMetrics(isDocked: false, topHeight: containerSize.height, hingeGap: 0, bottomHeight: 0)
+        }
+
+        let totalH = max(1, containerSize.height)
+        let horizontalHinge = divisions.first { $0.width > $0.height && $0.minY > 60 && $0.maxY < totalH - 60 }
 
         if let hinge = horizontalHinge {
-            topHeight = max(120, hinge.minY)
-            hingeGap = max(0, hinge.height)
-            bottomHeight = max(180, totalH - topHeight - hingeGap)
-        } else {
-            let ratio = layout.consolePlacement == .nativeFoldSplit ? 0.50 : layout.bottomConsoleHeightRatio
-            bottomHeight = max(240, totalH * ratio)
-            hingeGap = 0
-            topHeight = max(120, totalH - bottomHeight)
+            let topH = max(120, hinge.minY)
+            let gap = max(0, hinge.height)
+            let bottomH = max(180, totalH - topH - gap)
+            return SplitMetrics(isDocked: true, topHeight: topH, hingeGap: gap, bottomHeight: bottomH)
         }
 
-        return VStack(spacing: 0) {
-            sessionViewportPane
-                .frame(maxWidth: .infinity)
-                .frame(height: topHeight)
-                .clipped()
-
-            if hingeGap > 0 {
-                Color.black.frame(height: hingeGap)
-            }
-
-            LowerInputDeckView(
-                session: session,
-                allowCollapse: layout.consolePlacement != .nativeFoldSplit,
-                onDisconnect: closeSession
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: bottomHeight)
-            .clipped()
+        if layout.consolePlacement == .nativeFoldSplit {
+            let gap = session.posture.cachedHorizontalHingeGap
+            let half = max(120, (totalH - gap) * 0.5)
+            return SplitMetrics(isDocked: true, topHeight: half, hingeGap: gap, bottomHeight: max(180, totalH - half - gap))
         }
-        .background(Color.black)
+
+        let bottomH = max(240, totalH * layout.bottomConsoleHeightRatio)
+        let topH = max(120, totalH - bottomH)
+        return SplitMetrics(isDocked: true, topHeight: topH, hingeGap: 0, bottomHeight: bottomH)
     }
 
     // MARK: - Viewport Pane (Measures Exact Canvas Size for Adaptive Full-Fill Resolution)
@@ -287,7 +290,7 @@ public struct RemoteSessionView: View {
                 active: false,
                 label: "笔记本键盘"
             ) {
-                session.deck.showLaptopDeck()
+                session.deck.showUnifiedDeck()
                 session.posture.toggleConsoleDrawer()
             }
 

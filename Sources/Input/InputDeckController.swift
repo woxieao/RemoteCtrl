@@ -2,65 +2,64 @@ import Foundation
 import Observation
 
 public enum InputDeckMode: String, Sendable {
-    /// Default on Duo folded C-deck: 1:1 6-row physical laptop keyboard + 100% full-width trackpad & L/R buttons.
-    case laptopDeck
-    /// 100% full-deck precision trackpad + physical L/R mouse buttons.
-    case fullTrackpad
+    /// Unified laptop C-deck: full-size physical keyboard that morphs seamlessly into a full-size
+    /// laptop precision trackpad on glide/scroll/button-hold, anchored over physical L/R mouse buttons.
+    case unifiedDeck
     /// On-demand native iOS / third-party (Sogou/Apple) keyboard with UIKit inputAccessoryView.
     case systemKeyboard
 }
 
-/// Single source of truth controlling the lower input deck's three explicit modes.
+/// Single source of truth controlling the lower input deck mode and optional trackpad lock.
 @MainActor
 @Observable
 public final class InputDeckController {
     public private(set) var mode: InputDeckMode
-    private var lastHardwareMode: InputDeckMode = .laptopDeck
+    /// When true inside `.unifiedDeck`, keeps the surface locked in pure laptop trackpad mode (0pt deadzone).
+    public private(set) var isTrackpadLocked: Bool = false
 
-    public init(initialMode: InputDeckMode = .laptopDeck) {
+    public init(initialMode: InputDeckMode = .unifiedDeck) {
         self.mode = initialMode
-        if initialMode != .systemKeyboard {
-            self.lastHardwareMode = initialMode
-        }
     }
 
     public var isSystemKeyboardActive: Bool {
         mode == .systemKeyboard
     }
 
-    public func setMode(_ next: InputDeckMode) {
-        guard mode != next else { return }
-        if next != .systemKeyboard {
-            lastHardwareMode = next
+    public func showUnifiedDeck(lockTrackpad: Bool = false) {
+        let changed = (mode != .unifiedDeck) || (isTrackpadLocked != lockTrackpad)
+        mode = .unifiedDeck
+        isTrackpadLocked = lockTrackpad
+        if changed {
+            HapticFeedback.modeSwitch()
         }
-        mode = next
-        HapticFeedback.modeSwitch()
     }
 
-    public func showLaptopDeck() {
-        setMode(.laptopDeck)
-    }
-
-    public func showFullTrackpad() {
-        setMode(.fullTrackpad)
+    public func toggleTrackpadLock() {
+        if mode == .unifiedDeck && isTrackpadLocked {
+            showUnifiedDeck(lockTrackpad: false)
+        } else {
+            showUnifiedDeck(lockTrackpad: true)
+        }
     }
 
     public func showSystemKeyboard() {
-        setMode(.systemKeyboard)
+        guard mode != .systemKeyboard else { return }
+        mode = .systemKeyboard
+        HapticFeedback.modeSwitch()
     }
 
     public func toggleSystemKeyboard() {
         if mode == .systemKeyboard {
-            setMode(lastHardwareMode)
+            showUnifiedDeck(lockTrackpad: isTrackpadLocked)
         } else {
-            setMode(.systemKeyboard)
+            showSystemKeyboard()
         }
     }
 
     /// Syncs state when the user dismisses the native iOS keyboard via system button or accessory ribbon.
     public func handleSystemKeyboardDismissed() {
         if mode == .systemKeyboard {
-            mode = lastHardwareMode
+            mode = .unifiedDeck
         }
     }
 }

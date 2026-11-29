@@ -41,6 +41,7 @@ public final class RemoteSessionController {
     private var lastViewportSize: CGSize = .zero
     private var lastDisplayScale: CGFloat = 2.0
     private var lastRequestedRemoteSize: CGSize = .zero
+    private var lastResizeSentAt: ContinuousClock.Instant?
     private var lockedScaleFactor: UInt32?
     private var resizeDebounceTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
@@ -53,7 +54,7 @@ public final class RemoteSessionController {
         self.credentials = credentials
         self.activeEngine = RemoteEngineFactory.makeEngine(for: profile.protocolKind)
         self.keyboard = KeyboardController(os: profile.effectiveKeyboardOS)
-        self.deck = InputDeckController(initialMode: .laptopDeck)
+        self.deck = InputDeckController(initialMode: .unifiedDeck)
 
         wireSubcontrollers()
     }
@@ -142,8 +143,9 @@ public final class RemoteSessionController {
             rawH *= factor
         }
 
-        let w = UInt32(max(640, min(3840, (Int(rawW.rounded()) / 2) * 2)))
-        let h = UInt32(max(480, min(2400, (Int(rawH.rounded()) / 2) * 2)))
+        // Align to 4-pixel boundaries so H.264 / AVC444 chroma planes never suffer odd-stride issues
+        let w = UInt32(max(640, min(3840, (Int(rawW.rounded()) / 4) * 4)))
+        let h = UInt32(max(480, min(2400, (Int(rawH.rounded()) / 4) * 4)))
         return (w, h, scale)
     }
 
@@ -242,17 +244,29 @@ public final class RemoteSessionController {
               case let .graphical(graphEngine) = activeEngine,
               graphEngine.capabilities.contains(.dynamicResize) else { return }
 
-        // Wait slightly longer when folding so hinge reservedRegions settle into a single clean Resize
-        let settleDelayMs = posture.layoutProfile.isConsoleDocked ? 280 : 180
+        // Wait cleanly for fold/rotation transitions to settle, and space consecutive DISP PDUs >= 650ms apart
+        // so Windows DWM & RDPGFX never receive colliding back-to-back layout resets.
+        let baseDelayMs = posture.layoutProfile.isConsoleDocked ? 380 : 220
         resizeDebounceTask?.cancel()
         resizeDebounceTask = Task {
-            try? await Task.sleep(for: .milliseconds(settleDelayMs))
+            try? await Task.sleep(for: .milliseconds(baseDelayMs))
             guard !Task.isCancelled, isConnected else { return }
-            let target = computeMatchedResolution(for: size, displayScale: displayScale)
+
+            if let prev = lastResizeSentAt {
+                let elapsed = prev.duration(to: .now)
+                let minGap = Duration.milliseconds(650)
+                if elapsed < minGap {
+                    try? await Task.sleep(for: minGap - elapsed)
+                    guard !Task.isCancelled, isConnected else { return }
+                }
+            }
+
+            let target = computeMatchedResolution(for: lastViewportSize, displayScale: lastDisplayScale)
             let targetCG = CGSize(width: CGFloat(target.width), height: CGFloat(target.height))
             guard abs(targetCG.width - lastRequestedRemoteSize.width) > 8
                     || abs(targetCG.height - lastRequestedRemoteSize.height) > 8 else { return }
             lastRequestedRemoteSize = targetCG
+            lastResizeSentAt = .now
             DiagnosticLog.shared.log(.info, category: "Display", "请求自适应分辨率 -> \(target.width)x\(target.height) @\(target.scaleFactor)%")
             graphEngine.requestResize(width: target.width, height: target.height, scaleFactor: target.scaleFactor)
         }

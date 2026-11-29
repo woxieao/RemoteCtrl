@@ -68,6 +68,11 @@ public enum HapticFeedback {
         soft.impactOccurred(intensity: 0.45)
     }
 
+    /// Subtle confirmation when the unified keyboard surface morphs into precision trackpad mode.
+    public static func trackpadMorph() {
+        selection.selectionChanged()
+    }
+
     /// Switching console mode, layout density, or pointer strategy.
     public static func modeSwitch() {
         selection.selectionChanged()

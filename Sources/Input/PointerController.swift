@@ -22,6 +22,8 @@ public final class PointerController {
     private var activeBehavior: any PointerBehavior = TrackpadPointerBehavior()
     private var leftPressOrigin: CGPoint = .zero
     private var tapHoldDragActive: Bool = false
+    private var scrollResidualX: CGFloat = 0
+    private var scrollResidualY: CGFloat = 0
 
     public init() {}
 
@@ -206,15 +208,43 @@ public final class PointerController {
         }
     }
 
+    public func resetScrollAccumulator() {
+        scrollResidualX = 0
+        scrollResidualY = 0
+    }
+
     public func scroll(delta: CGPoint) {
         guard let engine else { return }
+
+        // Soft dominant-axis lock: keeps vertical scrolling crisp without accidental horizontal jitter
+        var dx = delta.x
+        var dy = delta.y
+        if abs(dy) > abs(dx) * 2.2 {
+            dx = 0
+        } else if abs(dx) > abs(dy) * 2.2 {
+            dy = 0
+        }
+
+        // Natural laptop trackpad scrolling:
+        // - Swipe fingers UP (dy < 0) -> RDP negative wheel -> content scrolls UP (revealing lower content)
+        // - Swipe fingers RIGHT (dx > 0) -> RDP negative hWheel -> content scrolls RIGHT (revealing left content)
+        scrollResidualY += dy * 4.5
+        scrollResidualX += -dx * 4.5
+
         let x = UInt16(clamping: Int(remotePosition.x))
         let y = UInt16(clamping: Int(remotePosition.y))
-        if abs(delta.y) >= 1.5 {
-            engine.sendScroll(delta: Int16(clamping: Int(delta.y * 3.0)), horizontal: false, x: x, y: y)
+
+        if abs(scrollResidualY) >= 12.0 {
+            let emit = Int(scrollResidualY.rounded(.towardZero))
+            let clampedEmit = max(-180, min(180, emit))
+            scrollResidualY -= CGFloat(emit)
+            engine.sendScroll(delta: Int16(clamping: clampedEmit), horizontal: false, x: x, y: y)
         }
-        if abs(delta.x) >= 1.5 {
-            engine.sendScroll(delta: Int16(clamping: Int(delta.x * 3.0)), horizontal: true, x: x, y: y)
+        if abs(scrollResidualX) >= 12.0 {
+            let emit = Int(scrollResidualX.rounded(.towardZero))
+            let clampedEmit = max(-180, min(180, emit))
+            scrollResidualX -= CGFloat(emit)
+            engine.sendScroll(delta: Int16(clamping: clampedEmit), horizontal: true, x: x, y: y)
         }
     }
 

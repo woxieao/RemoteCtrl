@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Lower input deck powering iPhone Duo's bottom screen and docked consoles.
-/// - `.laptopDeck` (Default): 1:1 6-row physical laptop keyboard (top) + 100% full-width precision trackpad & L/R buttons (bottom).
-/// - `.fullTrackpad`: 100% full-deck matte precision trackpad + physical L/R mouse buttons.
+/// Unified lower input deck powering iPhone Duo's bottom screen and docked consoles across all postures.
+/// - `.unifiedDeck` (Default): Full-size physical laptop keyboard that morphs seamlessly into a full-size
+///   matte precision trackpad on glide/scroll/button-hold, paired with an always-anchored physical L/R button bar.
 /// - `.systemKeyboard`: On-demand iOS / third-party (Sogou/Apple) keyboard with UIKit `inputAccessoryView` glued to its top edge.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
@@ -17,8 +17,9 @@ public struct LowerInputDeckView: View {
 
     public var body: some View {
         GeometryReader { proxy in
-            let topBarHeight: CGFloat = 34
-            let availableHeight = max(120, proxy.size.height - topBarHeight)
+            let topBarHeight: CGFloat = 32
+            let isCompactHeight = proxy.size.height < 350
+            let mouseBarHeight: CGFloat = isCompactHeight ? 38 : 48
 
             VStack(spacing: 0) {
                 minimalTopBar
@@ -26,40 +27,37 @@ public struct LowerInputDeckView: View {
                     .frame(height: topBarHeight)
 
                 switch session.deck.mode {
-                case .laptopDeck:
-                    if session.isGraphical {
-                        let ratio: CGFloat = session.keyboard.density == .compact ? 0.57 : 0.59
-                        let maxKBH: CGFloat = session.keyboard.density == .compact ? 228 : 242
-                        let keyboardHeight = min(maxKBH, max(168, availableHeight * ratio))
-                        VStack(spacing: 5) {
-                            HardwareLaptopKeyboardView(keyboard: session.keyboard)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: keyboardHeight)
+                case .unifiedDeck:
+                    VStack(spacing: isCompactHeight ? 4 : 6) {
+                        UnifiedLaptopDeckSurface(
+                            keyboard: session.keyboard,
+                            pointer: session.pointer,
+                            enableTrackpadMorph: session.isGraphical,
+                            isTrackpadLocked: session.deck.isTrackpadLocked
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                            HardwareTrackpadSurface(pointer: session.pointer, compact: true)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if session.isGraphical {
+                            HardwareMouseButtonBar(pointer: session.pointer, compact: isCompactHeight)
+                                .frame(height: mouseBarHeight)
+                                .clipShape(RoundedRectangle(cornerRadius: isCompactHeight ? 10 : 13, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: isCompactHeight ? 10 : 13, style: .continuous)
+                                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
+                                )
                                 .padding(.horizontal, 4)
-                                .padding(.bottom, 4)
+                                .padding(.bottom, isCompactHeight ? 4 : 6)
                         }
-                    } else {
-                        HardwareLaptopKeyboardView(keyboard: session.keyboard)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .padding(.bottom, 4)
                     }
-
-                case .fullTrackpad:
-                    HardwareTrackpadSurface(pointer: session.pointer, compact: false)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
 
                 case .systemKeyboard:
                     // Real iOS / Sogou keyboard + UIKit inputAccessoryView float cleanly above this canvas
                     VStack {
                         Spacer(minLength: 8)
                         Button {
-                            session.deck.showLaptopDeck()
+                            session.deck.showUnifiedDeck(lockTrackpad: false)
                         } label: {
-                            Label("切回笔记本键鼠", systemImage: "keyboard")
+                            Label("切回统一键鼠", systemImage: "keyboard")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white.opacity(0.85))
                                 .padding(.horizontal, 14)
@@ -102,23 +100,23 @@ public struct LowerInputDeckView: View {
                 }
             }
 
-            // Explicit 3-mode switcher: Laptop C-Deck / Full Trackpad / iOS System Keyboard
+            // Clean unified controls: Unified Keyboard/Trackpad · Lock Pure Trackpad · System Keyboard
             HStack(spacing: 3) {
                 topMicroButton(
                     symbol: "laptopcomputer",
-                    active: session.deck.mode == .laptopDeck,
-                    label: "笔记本键鼠"
+                    active: session.deck.mode == .unifiedDeck && !session.deck.isTrackpadLocked,
+                    label: "统一键鼠"
                 ) {
-                    session.deck.showLaptopDeck()
+                    session.deck.showUnifiedDeck(lockTrackpad: false)
                 }
 
                 if session.isGraphical {
                     topMicroButton(
                         symbol: "rectangle.and.hand.point.up.left",
-                        active: session.deck.mode == .fullTrackpad,
-                        label: "满屏触控板"
+                        active: session.deck.mode == .unifiedDeck && session.deck.isTrackpadLocked,
+                        label: "锁定触控板"
                     ) {
-                        session.deck.showFullTrackpad()
+                        session.deck.toggleTrackpadLock()
                     }
                 }
 
@@ -194,7 +192,7 @@ public struct LowerInputDeckView: View {
 
             if allowCollapse {
                 Button {
-                    session.deck.showLaptopDeck()
+                    session.deck.showUnifiedDeck(lockTrackpad: false)
                     session.posture.consoleDrawerExpanded = false
                     session.posture.setManualLaptopOverride(false)
                 } label: {
