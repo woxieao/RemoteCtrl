@@ -547,6 +547,13 @@ public final class KeyboardController {
             activeLayer = (activeLayer == .primary) ? .fn : .primary
             HapticFeedback.modeSwitch()
 
+        case .layerSwitch:
+            switch keyCap.id {
+            case "k-layer-123": compactLayer = .numeric
+            case "k-layer-sym": compactLayer = .symbols
+            default: compactLayer = .alpha
+            }
+
         case .modifier:
             guard let desc = keyCap.descriptor else { return }
             handleModifierTap(desc)
