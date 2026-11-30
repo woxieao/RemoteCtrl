@@ -22,7 +22,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
     private var fbWidth: Int = 0
     private var fbHeight: Int = 0
     private var framebuffer = Data()
-    private var buttonMask: UInt8 = 0
+    private var inputEncoder = RFBInputEncoder()
     private var readBuffer = Data()
 
     public init(protocolKind: RemoteProtocolKind) {
@@ -39,13 +39,15 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
         continuation.finish()
     }
 
-    public func connect(profile: HostProfile, endpoint: EndpointTarget, credentials: ConnectionCredentials) {
+    public func connect(_ request: ConnectRequest) {
         disconnect()
         stateLock.withLock { isStopped = false }
 
+        let endpoint = request.endpoint
+        let credentials = request.credentials
         let host = endpoint.host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let nwPort = NWEndpoint.Port(rawValue: endpoint.port) else {
-            continuation.yield(.disconnected(error: "无效端口号: \(endpoint.port)"))
+            continuation.yield(.disconnected(.protocolError(code: -1, message: "无效端口号: \(endpoint.port)")))
             return
         }
 
@@ -60,7 +62,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
             case .ready:
                 self.startHandshake(conn: conn, credentials: credentials)
             case let .failed(err):
-                self.continuation.yield(.disconnected(error: "RFB 连接失败: \(err.localizedDescription)"))
+                self.continuation.yield(.disconnected(.network("RFB 连接失败: \(err.localizedDescription)")))
             case .cancelled:
                 break
             default:
@@ -82,64 +84,18 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
 
     // MARK: - GraphicalDesktopEngine Input
 
-    public func sendMouse(flags: UInt16, x: UInt16, y: UInt16) {
-        let pFlags = RemotePointerFlags(rawValue: flags)
+    public func send(_ inputs: [RemoteInput]) {
         ioQueue.async { [weak self] in
             guard let self else { return }
-            if pFlags.contains(.button1) {
-                if pFlags.contains(.down) { self.buttonMask |= 0x01 } else { self.buttonMask &= ~0x01 }
-            }
-            if pFlags.contains(.button3) {
-                if pFlags.contains(.down) { self.buttonMask |= 0x02 } else { self.buttonMask &= ~0x02 }
-            }
-            if pFlags.contains(.button2) {
-                if pFlags.contains(.down) { self.buttonMask |= 0x04 } else { self.buttonMask &= ~0x04 }
-            }
-            self.sendPointerPacket(mask: self.buttonMask, x: x, y: y)
-        }
-    }
-
-    public func sendScroll(delta: Int16, horizontal: Bool, x: UInt16, y: UInt16) {
-        guard delta != 0 else { return }
-        ioQueue.async { [weak self] in
-            guard let self else { return }
-            let bit: UInt8
-            if horizontal {
-                bit = delta > 0 ? 0x20 : 0x40
-            } else {
-                bit = delta > 0 ? 0x08 : 0x10
-            }
-            self.sendPointerPacket(mask: self.buttonMask | bit, x: x, y: y)
-            self.sendPointerPacket(mask: self.buttonMask, x: x, y: y)
-        }
-    }
-
-    public func sendKey(_ key: RemoteKeyDescriptor, isDown: Bool) {
-        ioQueue.async { [weak self] in
-            self?.sendKeyEventPacket(keySym: key.x11KeySym, isDown: isDown)
-        }
-    }
-
-    public func sendCombo(modifier: RemoteKeyDescriptor, asciiChar: Character) {
-        guard let scalar = asciiChar.unicodeScalars.first else { return }
-        let sym = UInt32(scalar.value)
-        ioQueue.async { [weak self] in
-            guard let self else { return }
-            self.sendKeyEventPacket(keySym: modifier.x11KeySym, isDown: true)
-            self.sendKeyEventPacket(keySym: sym, isDown: true)
-            self.sendKeyEventPacket(keySym: sym, isDown: false)
-            self.sendKeyEventPacket(keySym: modifier.x11KeySym, isDown: false)
-        }
-    }
-
-    public func sendText(_ text: String) {
-        ioQueue.async { [weak self] in
-            guard let self else { return }
-            for scalar in text.unicodeScalars {
-                // Standard X11 Unicode KeySym mapping: 0x01000000 | codepoint for non-Latin1
-                let keySym: UInt32 = scalar.value <= 0x00FF ? scalar.value : (0x0100_0000 | scalar.value)
-                self.sendKeyEventPacket(keySym: keySym, isDown: true)
-                self.sendKeyEventPacket(keySym: keySym, isDown: false)
+            for input in inputs {
+                for message in self.inputEncoder.encode(input) {
+                    switch message {
+                    case let .pointer(mask, x, y):
+                        self.sendPointerPacket(mask: mask, x: x, y: y)
+                    case let .key(keysym, down):
+                        self.sendKeyEventPacket(keySym: keysym, isDown: down)
+                    }
+                }
             }
         }
     }
@@ -161,18 +117,6 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
         _ = (width, height, scaleFactor)
     }
 
-    public func sendTouchBegin(id: Int32, x: Int32, y: Int32) {
-        sendMouse(flags: (RemotePointerFlags.button1.union(.down)).rawValue, x: UInt16(clamping: x), y: UInt16(clamping: y))
-    }
-
-    public func sendTouchUpdate(id: Int32, x: Int32, y: Int32) {
-        sendMouse(flags: RemotePointerFlags.move.rawValue, x: UInt16(clamping: x), y: UInt16(clamping: y))
-    }
-
-    public func sendTouchEnd(id: Int32, x: Int32, y: Int32) {
-        sendMouse(flags: RemotePointerFlags.button1.rawValue, x: UInt16(clamping: x), y: UInt16(clamping: y))
-    }
-
     // MARK: - RFB 3.8 Handshake & Framebuffer Loop
 
     private func startHandshake(conn: NWConnection, credentials: ConnectionCredentials) {
@@ -189,7 +133,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
             self.readExact(conn: conn, length: 1) { countData in
                 let count = Int(countData[0])
                 guard count > 0 else {
-                    self.continuation.yield(.disconnected(error: "RFB 服务端拒绝握手（无可用安全类型）"))
+                    self.continuation.yield(.disconnected(.protocolError(code: 0, message: "RFB 服务端拒绝握手（无可用安全类型）")))
                     return
                 }
                 self.readExact(conn: conn, length: count) { typesData in
@@ -208,11 +152,11 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
                             self.readSecurityResult(conn: conn)
                         }
                     } else if types.contains(30) {
-                        self.continuation.yield(.disconnected(
-                            error: "检测到 macOS ARD 专属认证 (Security Type 30)。请在 macOS「系统设置 → 通用 → 共享 → 屏幕共享」中开启 VNC 密码选项，或等待后续版本合入 Apple DH Type 30 加密。"
-                        ))
+                        self.continuation.yield(.disconnected(.authenticationFailed(
+                            "检测到 macOS ARD 专属认证 (Security Type 30)。请在 macOS「系统设置 → 通用 → 共享 → 屏幕共享」中开启 VNC 密码选项，或等待后续版本合入 Apple DH Type 30 加密。"
+                        )))
                     } else {
-                        self.continuation.yield(.disconnected(error: "暂不支持的 VNC 安全认证类型: \(types)"))
+                        self.continuation.yield(.disconnected(.authenticationFailed("暂不支持的 VNC 安全认证类型: \(types)")))
                     }
                 }
             }
@@ -224,7 +168,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
             guard let self else { return }
             let code = res.readUInt32BE(at: 0)
             guard code == 0 else {
-                self.continuation.yield(.disconnected(error: "VNC/ARD 密码验证失败 (code=\(code))"))
+                self.continuation.yield(.disconnected(.authenticationFailed("VNC/ARD 密码验证失败 (code=\(code))")))
                 return
             }
             // ClientInit: shared-flag = 1
@@ -334,7 +278,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
                     }
                 }
             default:
-                self.continuation.yield(.disconnected(error: "未知 RFB 服务端消息类型: \(msgType)"))
+                self.continuation.yield(.disconnected(.protocolError(code: Int(msgType), message: "未知 RFB 服务端消息类型: \(msgType)")))
             }
         }
     }
@@ -381,7 +325,7 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
                     self.readRectangles(conn: conn, remaining: remaining - 1, dirtyUnion: nextDirty)
                 }
             default:
-                self.continuation.yield(.disconnected(error: "收到未协商的 RFB 编码类型: \(encoding)"))
+                self.continuation.yield(.disconnected(.protocolError(code: Int(encoding), message: "收到未协商的 RFB 编码类型: \(encoding)")))
             }
         }
     }
@@ -454,13 +398,13 @@ public final class RFBGraphicalEngine: GraphicalDesktopEngine, @unchecked Sendab
         conn.receive(minimumIncompleteLength: needed, maximumLength: max(needed, 65536)) { [weak self] data, _, isComplete, error in
             guard let self else { return }
             if let error {
-                self.continuation.yield(.disconnected(error: "RFB 读取错误: \(error.localizedDescription)"))
+                self.continuation.yield(.disconnected(.network("RFB 读取错误: \(error.localizedDescription)")))
                 return
             }
             if let data, !data.isEmpty {
                 self.readBuffer.append(data)
             } else if isComplete {
-                self.continuation.yield(.disconnected(error: "远端关闭了 VNC/ARD 连接"))
+                self.continuation.yield(.disconnected(.remoteClosed("远端关闭了 VNC/ARD 连接")))
                 return
             }
             self.readExact(conn: conn, length: length, completion: completion)

@@ -21,13 +21,14 @@ public struct RemoteSessionView: View {
     }
 
     public var body: some View {
+        let bridges = session.bridges
+
         ZStack {
-            // Single UIKit bridge summoning iOS / Sogou keyboard with genuine inputAccessoryView glued to its top edge
             NativeKeyboardHost(
-                isActive: session.deck.isSystemKeyboardActive,
-                keyboard: session.keyboard,
+                isActive: session.isSystemKeyboardActive,
+                keyboard: bridges.keyboard,
                 onDismissedBySystem: {
-                    session.deck.handleSystemKeyboardDismissed()
+                    session.handleSystemKeyboardDismissed()
                 }
             )
             .frame(width: 1, height: 1)
@@ -36,12 +37,8 @@ public struct RemoteSessionView: View {
 
             GeometryReader { outerProxy in
                 let divisions = extractDivisionRegions(from: outerProxy)
-                let layout = session.posture.layoutProfile
-                let split = computeSplitMetrics(
-                    containerSize: outerProxy.size,
-                    divisions: divisions,
-                    layout: layout
-                )
+                let layout = session.layoutProfile
+                let split = session.splitMetrics(for: outerProxy.size, divisions: divisions)
 
                 ZStack(alignment: .top) {
                     // Single persistent VStack keeps `sessionViewportPane` (and its MTKView) alive across all postures
@@ -75,7 +72,7 @@ public struct RemoteSessionView: View {
                     }
                 }
                 .onAppear {
-                    session.posture.updateGeometry(
+                    session.updateGeometry(
                         containerSize: outerProxy.size,
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
@@ -84,7 +81,7 @@ public struct RemoteSessionView: View {
                     )
                 }
                 .onChange(of: outerProxy.size) { _, newSize in
-                    session.posture.updateGeometry(
+                    session.updateGeometry(
                         containerSize: newSize,
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
@@ -93,7 +90,7 @@ public struct RemoteSessionView: View {
                     )
                 }
                 .onChange(of: divisions) { _, newDivisions in
-                    session.posture.updateGeometry(
+                    session.updateGeometry(
                         containerSize: outerProxy.size,
                         safeAreaInsets: outerProxy.safeAreaInsets,
                         horizontalSizeClass: horizontalSizeClass,
@@ -107,10 +104,7 @@ public struct RemoteSessionView: View {
         .ignoresSafeArea(.keyboard)
         .statusBarHidden(true)
         .defersSystemGestures(on: .all)
-        .modifier(OptionalHingeObserverModifier(posture: session.posture))
-        .onChange(of: session.posture.layoutProfile.isConsoleDocked) { _, _ in
-            session.camera.resetOverview()
-        }
+        .modifier(OptionalHingeObserverModifier(session: session))
         .onChange(of: scenePhase) { _, phase in
             switch phase {
             case .active:
@@ -125,11 +119,15 @@ public struct RemoteSessionView: View {
             if session.showDebugHUD {
                 DebugHUDView(
                     protocolKind: session.profile.protocolKind,
-                    desktopSize: session.camera.desktopSize,
-                    posture: session.posture,
-                    fps: session.frameCoordinator.renderedFPS,
+                    desktopSize: session.desktopSize,
+                    layoutProfile: session.layoutProfile,
+                    hingeAngleDegrees: session.hingeAngleDegrees,
+                    isConsoleDrawerExpanded: session.isConsoleDrawerExpanded,
+                    fps: session.renderedFPS,
                     transportSummary: session.transportSummary
-                )
+                ) { expanded in
+                    session.setConsoleDrawerExpanded(expanded)
+                }
                 .padding(.top, 52)
                 .padding(.horizontal, 12)
             }
@@ -148,63 +146,35 @@ public struct RemoteSessionView: View {
         }
     }
 
-    // MARK: - Split Metrics (Uses Cached Hinge Gap to Prevent Double Resize on Subsequent Folds)
-
-    private struct SplitMetrics {
-        let isDocked: Bool
-        let topHeight: CGFloat
-        let hingeGap: CGFloat
-        let bottomHeight: CGFloat
-    }
-
-    private func computeSplitMetrics(
-        containerSize: CGSize,
-        divisions: [CGRect],
-        layout: AdaptiveLayoutProfile
-    ) -> SplitMetrics {
-        guard layout.isConsoleDocked else {
-            return SplitMetrics(isDocked: false, topHeight: containerSize.height, hingeGap: 0, bottomHeight: 0)
-        }
-
-        let totalH = max(1, containerSize.height)
-        let horizontalHinge = divisions.first { $0.width > $0.height && $0.minY > 60 && $0.maxY < totalH - 60 }
-
-        if let hinge = horizontalHinge {
-            let topH = max(120, hinge.minY)
-            let gap = max(0, hinge.height)
-            let bottomH = max(180, totalH - topH - gap)
-            return SplitMetrics(isDocked: true, topHeight: topH, hingeGap: gap, bottomHeight: bottomH)
-        }
-
-        if layout.consolePlacement == .nativeFoldSplit {
-            let gap = session.posture.cachedHorizontalHingeGap
-            let half = max(120, (totalH - gap) * 0.5)
-            return SplitMetrics(isDocked: true, topHeight: half, hingeGap: gap, bottomHeight: max(180, totalH - half - gap))
-        }
-
-        let bottomH = max(240, totalH * layout.bottomConsoleHeightRatio)
-        let topH = max(120, totalH - bottomH)
-        return SplitMetrics(isDocked: true, topHeight: topH, hingeGap: 0, bottomHeight: bottomH)
-    }
-
     // MARK: - Viewport Pane (Measures Exact Canvas Size for Adaptive Full-Fill Resolution)
 
     private var sessionViewportPane: some View {
-        GeometryReader { viewportGeo in
+        let bridges = session.bridges
+        return GeometryReader { viewportGeo in
             ZStack {
-                switch session.activeEngine {
-                case .graphical:
+                if session.isGraphical {
                     MetalViewportView(
-                        camera: session.camera,
-                        pointer: session.pointer,
-                        keyboard: session.keyboard,
-                        frameBridge: session.frameCoordinator
-                    )
-
-                case .terminal:
-                    TerminalViewportView(
-                        buffer: session.terminalBuffer,
-                        fontSize: $session.terminalFontSize
+                        camera: bridges.camera,
+                        pointer: bridges.pointer,
+                        frameBridge: bridges.frameCoordinator
+                    ) { remotePoint in
+                        session.handleViewportTap(at: remotePoint)
+                    }
+                } else {
+                    SSHTerminalViewportView(
+                        coordinator: bridges.terminalCoordinator,
+                        onResize: { cols, rows in
+                            session.resizeTerminal(columns: cols, rows: rows)
+                        },
+                        onSendRaw: { data in
+                            session.sendRawTerminalData(data)
+                        },
+                        onTitleChanged: { title in
+                            session.updateTerminalTitle(title)
+                        },
+                        onClipboardCopy: { text in
+                            session.receiveRemoteClipboardText(text)
+                        }
                     )
                 }
 
@@ -238,7 +208,6 @@ public struct RemoteSessionView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 16) {
-                // Semantic status badge
                 ZStack {
                     Circle()
                         .fill(badgeColor.opacity(0.14))
@@ -258,7 +227,6 @@ public struct RemoteSessionView: View {
                     }
                 }
 
-                // Host header + protocol capsule
                 VStack(spacing: 6) {
                     HStack(spacing: 6) {
                         Text(session.profile.name)
@@ -288,7 +256,6 @@ public struct RemoteSessionView: View {
                     }
                 }
 
-                // Restrained primary action + quiet secondary links
                 VStack(spacing: 10) {
                     if !isInitialConnecting {
                         Button {
@@ -360,67 +327,44 @@ public struct RemoteSessionView: View {
         HStack(spacing: 8) {
             if session.isGraphical {
                 pillButton(
-                    symbol: session.pointer.mode.systemImage,
+                    symbol: session.pointerMode.systemImage,
                     active: false,
-                    label: session.pointer.mode.rawValue
+                    label: session.pointerMode.displayTitle
                 ) {
-                    session.pointer.toggleMode()
+                    session.togglePointerMode()
                 }
 
                 pillButton(
                     symbol: "hand.draw",
-                    active: session.pointer.dragLockEnabled,
-                    label: "拖拽模式"
+                    active: session.isDragLockEnabled,
+                    label: L10n.t(zh: "拖拽模式", en: "Drag Lock")
                 ) {
-                    session.pointer.toggleDragLock()
+                    session.toggleDragLock()
                 }
             }
 
             pillButton(
                 symbol: "keyboard",
                 active: false,
-                label: "展开键鼠面板"
+                label: L10n.t(zh: "展开键鼠面板", en: "Expand Input Deck")
             ) {
-                session.deck.showUnifiedDeck(lockTrackpad: false)
-                session.posture.toggleConsoleDrawer()
+                session.expandDeck()
             }
 
             pillButton(
                 symbol: "globe",
-                active: session.deck.isSystemKeyboardActive,
-                label: "系统输入法"
+                active: session.isSystemKeyboardActive,
+                label: L10n.t(zh: "系统输入法", en: "System Keyboard")
             ) {
-                session.deck.toggleSystemKeyboard()
+                session.toggleSystemKeyboard()
             }
 
-            Menu {
-                if session.isGraphical {
-                    Button {
-                        session.resetViewportOverview()
-                    } label: {
-                        Label("还原 100% 画面", systemImage: "arrow.up.left.and.down.right.magnifyingglass")
-                    }
-                }
-                Menu("键盘系统映射 (\(session.keyboard.activeOS.displayTitle))") {
-                    ForEach(RemoteKeyboardOS.allCases) { os in
-                        Button(os.displayTitle) { session.keyboard.setOS(os) }
-                    }
-                }
-                Button {
-                    showInputGuide = true
-                } label: {
-                    Label("键鼠与手势指南", systemImage: "questionmark.circle")
-                }
-                Button {
-                    session.showDebugHUD.toggle()
-                } label: {
-                    Label(session.showDebugHUD ? "隐藏诊断日志" : "查看诊断日志", systemImage: "ladybug")
-                }
-                Divider()
-                Button(role: .destructive, action: closeSession) {
-                    Label("断开连接", systemImage: "xmark.circle")
-                }
-            } label: {
+            SessionMoreMenu(
+                session: session,
+                includesDeckAppearance: false,
+                showInputGuide: $showInputGuide,
+                onDisconnect: closeSession
+            ) {
                 Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.9))
@@ -460,12 +404,12 @@ public struct RemoteSessionView: View {
 }
 
 private struct OptionalHingeObserverModifier: ViewModifier {
-    let posture: DevicePostureCoordinator
+    let session: RemoteSessionController
 
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
             content.onHingeChange { _, context in
-                posture.updateHinge(context.hinge)
+                session.updateHinge(context.hinge)
             }
         } else {
             content

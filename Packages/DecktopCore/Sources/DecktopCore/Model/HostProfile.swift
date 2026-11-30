@@ -6,14 +6,6 @@ public enum VideoCodecPreference: String, Codable, CaseIterable, Sendable, Ident
     case remoteFX = "RemoteFX"
 
     public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .avc444: "AVC 4:4:4（文字最锐利）"
-        case .avc420: "AVC 4:2:0（弱网省流量）"
-        case .remoteFX: "RemoteFX（兼容模式）"
-        }
-    }
 }
 
 public enum TransportPreference: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -21,13 +13,6 @@ public enum TransportPreference: String, Codable, CaseIterable, Sendable, Identi
     case tcpOnly = "tcpOnly"
 
     public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .autoUDP: "自动（UDP 优先）"
-        case .tcpOnly: "仅 TCP"
-        }
-    }
 }
 
 public enum SSHAuthMethod: String, Codable, CaseIterable, Sendable, Identifiable {
@@ -35,18 +20,11 @@ public enum SSHAuthMethod: String, Codable, CaseIterable, Sendable, Identifiable
     case privateKey = "privateKey"
 
     public var id: String { rawValue }
-
-    public var displayTitle: String {
-        switch self {
-        case .password: "密码认证"
-        case .privateKey: "SSH 私钥 (PEM)"
-        }
-    }
 }
 
-public enum NetworkScope: String, Sendable {
-    case local = "局域网"
-    case remote = "公网"
+public enum NetworkScope: Sendable {
+    case local
+    case remote
 }
 
 public struct EndpointTarget: Codable, Hashable, Sendable {
@@ -150,7 +128,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
     public var codecPreference: VideoCodecPreference
     public var transportPreference: TransportPreference
     public var enableClipboard: Bool
-    public var enableMultiTouch: Bool
     public var desktopWidth: UInt32
     public var desktopHeight: UInt32
 
@@ -166,9 +143,8 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         domain: String = "",
         sshAuthMethod: SSHAuthMethod = .password,
         codecPreference: VideoCodecPreference = .avc444,
-        transportPreference: TransportPreference = .tcpOnly,
+        transportPreference: TransportPreference = .autoUDP,
         enableClipboard: Bool = true,
-        enableMultiTouch: Bool = false,
         desktopWidth: UInt32 = 1920,
         desktopHeight: UInt32 = 1200
     ) {
@@ -185,19 +161,12 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         self.codecPreference = codecPreference
         self.transportPreference = transportPreference
         self.enableClipboard = enableClipboard
-        self.enableMultiTouch = enableMultiTouch
         self.desktopWidth = desktopWidth
         self.desktopHeight = desktopHeight
     }
 
     public var effectiveKeyboardOS: RemoteKeyboardOS {
         keyboardOSOverride ?? protocolKind.defaultKeyboardOS
-    }
-
-    public var effectiveDisplayName: String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmed.isEmpty { return trimmed }
-        return primaryEndpoint?.trimmedHost ?? "未命名主机"
     }
 
     public var primaryEndpoint: EndpointTarget? {
@@ -221,12 +190,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         primaryEndpoint != nil
     }
 
-    public var subtitleSummary: String {
-        guard let primary = primaryEndpoint else { return "未配置地址" }
-        let base = primary.port == protocolKind.defaultPort ? primary.trimmedHost : primary.displayAddress
-        return "\(primary.inferredScope.rawValue) · \(base)"
-    }
-
     // MARK: - Backward-Compatible Codable (migrates legacy lanEndpoint / wanEndpoint seamlessly)
 
     private enum CodingKeys: String, CodingKey {
@@ -234,7 +197,7 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         case address, portOverride, fallbackAddress, keyboardOSOverride
         case lanEndpoint, wanEndpoint // legacy keys
         case username, domain, sshAuthMethod, codecPreference, transportPreference
-        case enableClipboard, enableMultiTouch, desktopWidth, desktopHeight
+        case enableClipboard, desktopWidth, desktopHeight
     }
 
     public init(from decoder: Decoder) throws {
@@ -248,7 +211,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         codecPreference = try c.decodeIfPresent(VideoCodecPreference.self, forKey: .codecPreference) ?? .avc444
         transportPreference = try c.decodeIfPresent(TransportPreference.self, forKey: .transportPreference) ?? .autoUDP
         enableClipboard = try c.decodeIfPresent(Bool.self, forKey: .enableClipboard) ?? true
-        enableMultiTouch = try c.decodeIfPresent(Bool.self, forKey: .enableMultiTouch) ?? false
         desktopWidth = try c.decodeIfPresent(UInt32.self, forKey: .desktopWidth) ?? 1920
         desktopHeight = try c.decodeIfPresent(UInt32.self, forKey: .desktopHeight) ?? 1200
         keyboardOSOverride = try c.decodeIfPresent(RemoteKeyboardOS.self, forKey: .keyboardOSOverride)
@@ -292,7 +254,6 @@ public struct HostProfile: Identifiable, Codable, Hashable, Sendable {
         try c.encode(codecPreference, forKey: .codecPreference)
         try c.encode(transportPreference, forKey: .transportPreference)
         try c.encode(enableClipboard, forKey: .enableClipboard)
-        try c.encode(enableMultiTouch, forKey: .enableMultiTouch)
         try c.encode(desktopWidth, forKey: .desktopWidth)
         try c.encode(desktopHeight, forKey: .desktopHeight)
     }

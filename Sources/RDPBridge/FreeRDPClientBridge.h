@@ -26,13 +26,12 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 @property (nonatomic, assign) DuoRDPCodecMode codecMode;
 @property (nonatomic, assign) DuoRDPTransportMode transportMode;
 @property (nonatomic, assign) BOOL enableClipboard;
-@property (nonatomic, assign) BOOL enableMultiTouch;
 @end
 
 @protocol FreeRDPClientBridgeDelegate <NSObject>
 - (void)bridgeDidConnectWithWidth:(int32_t)width height:(int32_t)height transportSummary:(NSString *)transportSummary;
 - (void)bridgeDidReadyDynamicDisplay;
-- (void)bridgeDidDisconnectWithError:(nullable NSString *)errorMessage;
+- (void)bridgeDidDisconnectWithErrorCode:(uint32_t)errorCode message:(nullable NSString *)errorMessage;
 - (void)bridgeDidReceiveFrameBGRA:(NSData *)bgraData
                             width:(int32_t)width
                            height:(int32_t)height
@@ -64,7 +63,6 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 
 // Input APIs
 - (void)sendMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y;
-- (void)sendExtendedMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y;
 - (void)sendScancode:(uint16_t)scancode isDown:(BOOL)isDown isExtended:(BOOL)isExtended;
 - (void)sendUnicodeCodeUnit:(uint16_t)codeUnit isDown:(BOOL)isDown;
 
@@ -73,11 +71,6 @@ typedef NS_ENUM(NSInteger, DuoRDPTransportMode) {
 
 // Clipboard sync (MS-RDPECLIP / CLIPRDR)
 - (void)sendClipboardText:(NSString *)text;
-
-// Native multi-touch (MS-RDPEI)
-- (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y;
-- (void)sendTouchUpdateWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y;
-- (void)sendTouchEndWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y;
 
 @end
 

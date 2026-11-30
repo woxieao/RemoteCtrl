@@ -337,7 +337,7 @@ private struct HostEditorSheet: View {
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
-                            Text("\(parsed.inferredScope.rawValue) · \(parsed.displayAddress)")
+                            Text("\(parsed.inferredScope.displayLabel) · \(parsed.displayAddress)")
                                 .font(.caption.monospaced())
                                 .foregroundStyle(.secondary)
                         }
@@ -367,7 +367,10 @@ private struct HostEditorSheet: View {
                             .frame(minHeight: 90)
                             .overlay(alignment: .topLeading) {
                                 if sshPrivateKey.isEmpty {
-                                    Text(L10n.t(zh: "粘贴 OpenSSH / PEM 私钥...", en: "Paste OpenSSH / PEM private key..."))
+                                    Text(L10n.t(
+                                        zh: "粘贴无口令 OpenSSH Ed25519 私钥 (-----BEGIN OPENSSH PRIVATE KEY-----)...",
+                                        en: "Paste unencrypted OpenSSH Ed25519 private key..."
+                                    ))
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                         .padding(.top, 8)
@@ -389,7 +392,7 @@ private struct HostEditorSheet: View {
 
                 Section {
                     DisclosureGroup(L10n.t(zh: "高级选项", en: "Advanced Options", ja: "詳細オプション", ko: "고급 옵션"), isExpanded: $showAdvanced) {
-                        TextField(L10n.t(zh: "自定义端口（默认 \(descriptor.defaultPort)）", en: "Custom Port (default \(descriptor.defaultPort))"), text: $customPortText)
+                        TextField(L10n.t(zh: "自定义端口（默认 \(profile.protocolKind.defaultPort)）", en: "Custom Port (default \(profile.protocolKind.defaultPort))"), text: $customPortText)
                             .keyboardType(.numberPad)
 
                         TextField(L10n.t(zh: "备用地址（主地址连不上时自动切换）", en: "Fallback Address (auto-failover)"), text: $profile.fallbackAddress)
@@ -398,7 +401,7 @@ private struct HostEditorSheet: View {
                             .keyboardType(.URL)
 
                         Picker(L10n.t(zh: "键盘布局", en: "Keyboard Layout", ja: "キーボード配列", ko: "키보드 레이아웃"), selection: $profile.keyboardOSOverride) {
-                            Text(L10n.t(zh: "自动（\(descriptor.defaultKeyboardOS.displayTitle)）", en: "Auto (\(descriptor.defaultKeyboardOS.displayTitle))")).tag(Optional<RemoteKeyboardOS>.none)
+                            Text(L10n.t(zh: "自动（\(profile.protocolKind.defaultKeyboardOS.displayTitle)）", en: "Auto (\(profile.protocolKind.defaultKeyboardOS.displayTitle))")).tag(Optional<RemoteKeyboardOS>.none)
                             ForEach(RemoteKeyboardOS.allCases) { os in
                                 Text(os.displayTitle).tag(Optional(os))
                             }

@@ -5,10 +5,7 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
     public let protocolKind: RemoteProtocolKind = .rdp
     public let capabilities: EngineCapabilities = [
         .dynamicResize,
-        .nativeMultiTouch,
-        .clipboardSync,
-        .udpTransport,
-        .hardwareCursor
+        .clipboardSync
     ]
 
     private let bridge = FreeRDPClientBridge()
@@ -30,26 +27,25 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
         continuation.finish()
     }
 
-    public func connect(profile: HostProfile, endpoint: EndpointTarget, credentials: ConnectionCredentials) {
+    public func connect(_ request: ConnectRequest) {
         let opts = DuoRDPConnectionOptions()
-        opts.hostname = endpoint.host.trimmingCharacters(in: .whitespacesAndNewlines)
-        opts.port = endpoint.port
-        opts.username = credentials.username
-        opts.password = credentials.password
-        opts.domain = credentials.domain
-        opts.desktopWidth = profile.desktopWidth
-        opts.desktopHeight = profile.desktopHeight
+        opts.hostname = request.endpoint.host.trimmingCharacters(in: .whitespacesAndNewlines)
+        opts.port = request.endpoint.port
+        opts.username = request.credentials.username
+        opts.password = request.credentials.password
+        opts.domain = request.credentials.domain
+        opts.desktopWidth = request.desktopWidth
+        opts.desktopHeight = request.desktopHeight
         opts.desktopScaleFactor = 150
-        opts.enableClipboard = profile.enableClipboard
-        opts.enableMultiTouch = profile.enableMultiTouch
+        opts.enableClipboard = request.enableClipboard
 
-        switch profile.codecPreference {
+        switch request.codec {
         case .avc444: opts.codecMode = .AVC444
         case .avc420: opts.codecMode = .AVC420
         case .remoteFX: opts.codecMode = .remoteFX
         }
 
-        switch profile.transportPreference {
+        switch request.transport {
         case .autoUDP: opts.transportMode = .autoUDP
         case .tcpOnly: opts.transportMode = .tcpOnly
         }
@@ -61,40 +57,18 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
         bridge.disconnect()
     }
 
-    public func sendMouse(flags: UInt16, x: UInt16, y: UInt16) {
-        bridge.sendMouseFlags(flags, x: x, y: y)
-    }
-
-    public func sendScroll(delta: Int16, horizontal: Bool, x: UInt16, y: UInt16) {
-        guard delta != 0 else { return }
-        let magnitude = UInt16(min(abs(Int(delta)), 0xFF))
-        var flags: UInt16 = horizontal ? RemotePointerFlags.hWheel.rawValue : RemotePointerFlags.wheel.rawValue
-        if delta < 0 {
-            flags |= RemotePointerFlags.wheelNegative.rawValue
-            flags |= ((0x0100 - magnitude) & 0x00FF)
-        } else {
-            flags |= (magnitude & 0x00FF)
-        }
-        bridge.sendMouseFlags(flags, x: x, y: y)
-    }
-
-    public func sendKey(_ key: RemoteKeyDescriptor, isDown: Bool) {
-        bridge.sendScancode(key.rdpScancode, isDown: isDown, isExtended: key.rdpExtended)
-    }
-
-    public func sendCombo(modifier: RemoteKeyDescriptor, asciiChar: Character) {
-        bridge.sendScancode(modifier.rdpScancode, isDown: true, isExtended: modifier.rdpExtended)
-        if let sc = RemoteKeyboardPresets.rdpScancode(forASCII: asciiChar) {
-            bridge.sendScancode(sc, isDown: true, isExtended: false)
-            bridge.sendScancode(sc, isDown: false, isExtended: false)
-        }
-        bridge.sendScancode(modifier.rdpScancode, isDown: false, isExtended: modifier.rdpExtended)
-    }
-
-    public func sendText(_ text: String) {
-        for scalar in text.utf16 {
-            bridge.sendUnicodeCodeUnit(scalar, isDown: true)
-            bridge.sendUnicodeCodeUnit(scalar, isDown: false)
+    public func send(_ inputs: [RemoteInput]) {
+        for input in inputs {
+            for event in RDPInputEncoder.encode(input) {
+                switch event {
+                case let .mouse(flags, x, y):
+                    bridge.sendMouseFlags(flags, x: x, y: y)
+                case let .scancode(code, extended, down):
+                    bridge.sendScancode(code, isDown: down, isExtended: extended)
+                case let .unicode(unit, down):
+                    bridge.sendUnicodeCodeUnit(unit, isDown: down)
+                }
+            }
         }
     }
 
@@ -104,18 +78,6 @@ public final class FreeRDPGraphicalEngine: NSObject, GraphicalDesktopEngine, @un
 
     public func requestResize(width: UInt32, height: UInt32, scaleFactor: UInt32) {
         bridge.requestDesktopResizeWidth(width, height: height, scaleFactor: scaleFactor)
-    }
-
-    public func sendTouchBegin(id: Int32, x: Int32, y: Int32) {
-        bridge.sendTouchBegin(withID: id, x: x, y: y)
-    }
-
-    public func sendTouchUpdate(id: Int32, x: Int32, y: Int32) {
-        bridge.sendTouchUpdate(withID: id, x: x, y: y)
-    }
-
-    public func sendTouchEnd(id: Int32, x: Int32, y: Int32) {
-        bridge.sendTouchEnd(withID: id, x: x, y: y)
     }
 }
 
@@ -128,8 +90,8 @@ extension FreeRDPGraphicalEngine: FreeRDPClientBridgeDelegate {
         continuation.yield(.dynamicDisplayReady)
     }
 
-    public func bridgeDidDisconnectWithError(_ errorMessage: String?) {
-        continuation.yield(.disconnected(error: errorMessage))
+    public func bridgeDidDisconnectWithErrorCode(_ errorCode: UInt32, message errorMessage: String?) {
+        continuation.yield(.disconnected(SessionError.fromFreeRDP(code: errorCode, message: errorMessage)))
     }
 
     public func bridgeDidReceiveFrameBGRA(_ bgraData: Data, width: Int32, height: Int32, stride: Int32, dirtyRect: CGRect) {
@@ -166,15 +128,21 @@ extension FreeRDPGraphicalEngine: FreeRDPClientBridgeDelegate {
 
     public func bridgeShouldTrustCertificateHost(_ host: String, port: UInt16, commonName: String, fingerprint: String, isMismatch: Bool) -> Bool {
         let endpointKey = "rdp:\(host):\(port)"
-        if let saved = KeychainStore.trustedFingerprint(for: endpointKey) {
-            if saved == fingerprint.lowercased() && !isMismatch {
-                return true
-            }
-            continuation.yield(.log(level: .warn, message: "证书指纹变化(\(endpointKey))，更新 TOFU 信任: \(fingerprint.prefix(16))..."))
-        } else {
+        let disposition = FingerprintTrust.evaluate(
+            saved: KeychainStore.trustedFingerprint(for: endpointKey),
+            presented: fingerprint,
+            reportedMismatch: isMismatch
+        )
+        switch disposition {
+        case let .firstSeen(normalized):
+            KeychainStore.trustFingerprint(normalized, for: endpointKey)
             continuation.yield(.log(level: .info, message: "首次信任证书(TOFU) \(endpointKey) CN=\(commonName)"))
+        case .unchanged:
+            break
+        case let .changed(_, normalized):
+            KeychainStore.trustFingerprint(normalized, for: endpointKey)
+            continuation.yield(.log(level: .warn, message: "证书指纹变化(\(endpointKey))，更新 TOFU 信任: \(normalized.prefix(16))..."))
         }
-        KeychainStore.trustFingerprint(fingerprint, for: endpointKey)
         return true
     }
 

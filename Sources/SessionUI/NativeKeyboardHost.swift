@@ -198,11 +198,8 @@ public struct OSKeyboardAccessoryRibbon: View {
     }
 
     private func accessoryKeyButton(_ cap: KeyCap) -> some View {
-        let latch: ModifierLatchState = {
-            guard cap.role == .modifier, let desc = cap.descriptor else { return .off }
-            return keyboard.latchState(for: desc)
-        }()
-        let highlighted = latch.isActive || (cap.role == .fnToggle && keyboard.activeLayer == .fn)
+        let phase: ModifierPhase = cap.modifier.map { keyboard.modifierPhase(for: $0) } ?? .off
+        let highlighted = phase.isActive || (cap.role == .fnToggle && keyboard.activeLayer == .fn)
         let activeSymbol: String? = {
             guard let sym = cap.symbolName else { return nil }
             return (highlighted && sym == "shift") ? "shift.fill" : sym
@@ -229,7 +226,7 @@ public struct OSKeyboardAccessoryRibbon: View {
                         .fill(highlighted ? Color.accentColor : Color.white.opacity(0.10))
                 )
 
-                if latch == .locked {
+                if phase == .locked {
                     Circle()
                         .fill(Color.white)
                         .frame(width: 4, height: 4)

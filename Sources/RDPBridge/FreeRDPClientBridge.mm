@@ -12,7 +12,6 @@
 #include <freerdp/gdi/gfx.h>
 #include <freerdp/client/channels.h>
 #include <freerdp/client/disp.h>
-#include <freerdp/client/rdpei.h>
 #include <freerdp/client/rdpgfx.h>
 #include <freerdp/client/cliprdr.h>
 #include <freerdp/channels/channels.h>
@@ -33,7 +32,6 @@ struct DuoRDPContext {
     rdpClientContext common;
     __unsafe_unretained FreeRDPClientBridge *bridge;
     DispClientContext *disp;
-    RdpeiClientContext *rdpei;
     RdpgfxClientContext *gfx;
     CliprdrClientContext *cliprdr;
     bool hasPendingResize;
@@ -58,14 +56,10 @@ struct DuoPointer {
 
 enum class DuoInputKind : uint8_t {
     Mouse,
-    ExtendedMouse,
     Scancode,
     Unicode,
     Resize,
-    ClipboardText,
-    TouchBegin,
-    TouchUpdate,
-    TouchEnd
+    ClipboardText
 };
 
 struct DuoInputCommand {
@@ -79,9 +73,6 @@ struct DuoInputCommand {
     uint32_t width = 0;
     uint32_t height = 0;
     uint32_t scaleFactor = 150;
-    int32_t touchID = 0;
-    int32_t touchX = 0;
-    int32_t touchY = 0;
 };
 
 @interface FreeRDPClientBridge () {
@@ -542,9 +533,6 @@ static void duo_on_channel_connected(void *context, const ChannelConnectedEventA
         if (ctx->bridge && ctx->bridge.delegate) {
             [ctx->bridge.delegate bridgeDidReadyDynamicDisplay];
         }
-    } else if (strcmp(e->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
-        ctx->rdpei = static_cast<RdpeiClientContext *>(e->pInterface);
-        [ctx->bridge emitLog:@"INFO" message:@"Channel connected: RDPEI (Native Multi-Touch)"];
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         ctx->cliprdr = static_cast<CliprdrClientContext *>(e->pInterface);
         if (ctx->cliprdr) {
@@ -572,8 +560,6 @@ static void duo_on_channel_disconnected(void *context, const ChannelDisconnected
         ctx->gfx = nullptr;
     } else if (strcmp(e->name, DISP_DVC_CHANNEL_NAME) == 0) {
         ctx->disp = nullptr;
-    } else if (strcmp(e->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
-        ctx->rdpei = nullptr;
     } else if (strcmp(e->name, CLIPRDR_SVC_CHANNEL_NAME) == 0) {
         if (ctx->cliprdr) {
             ctx->cliprdr->custom = nullptr;
@@ -753,9 +739,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             case DuoInputKind::Mouse:
                 if (input) freerdp_input_send_mouse_event(input, cmd.flags, cmd.x, cmd.y);
                 break;
-            case DuoInputKind::ExtendedMouse:
-                if (input) freerdp_input_send_extended_mouse_event(input, cmd.flags, cmd.x, cmd.y);
-                break;
             case DuoInputKind::Scancode:
                 if (input) {
                     freerdp_input_send_keyboard_event_ex(input, cmd.isDown ? TRUE : FALSE, FALSE,
@@ -784,21 +767,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 if (ctx->cliprdr && ctx->cliprdrReady && ctx->cliprdr->ClientFormatList) {
                     const UINT clipRc = duo_cliprdr_send_format_list(ctx->cliprdr, true);
                     (void)clipRc;
-                }
-                break;
-            case DuoInputKind::TouchBegin:
-                if (ctx->rdpei && ctx->rdpei->TouchBegin) {
-                    ctx->rdpei->TouchBegin(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
-                }
-                break;
-            case DuoInputKind::TouchUpdate:
-                if (ctx->rdpei && ctx->rdpei->TouchUpdate) {
-                    ctx->rdpei->TouchUpdate(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
-                }
-                break;
-            case DuoInputKind::TouchEnd:
-                if (ctx->rdpei && ctx->rdpei->TouchEnd) {
-                    ctx->rdpei->TouchEnd(ctx->rdpei, cmd.touchID, cmd.touchX, cmd.touchY, nullptr);
                 }
                 break;
         }
@@ -858,7 +826,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         freerdp *instance = freerdp_new();
         if (!instance) {
-            [self.delegate bridgeDidDisconnectWithError:@"freerdp_new() 分配失败"];
+            [self.delegate bridgeDidDisconnectWithErrorCode:0x00020001 message:@"freerdp_new() 分配失败"];
             return;
         }
 
@@ -872,7 +840,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 
         if (!freerdp_context_new(instance)) {
             freerdp_free(instance);
-            [self.delegate bridgeDidDisconnectWithError:@"freerdp_context_new() 初始化失败"];
+            [self.delegate bridgeDidDisconnectWithErrorCode:0x00020001 message:@"freerdp_context_new() 初始化失败"];
             return;
         }
 
@@ -928,7 +896,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, TRUE);
         freerdp_settings_set_bool(settings, FreeRDP_RedirectClipboard, opts.enableClipboard ? TRUE : FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE);
-        freerdp_settings_set_bool(settings, FreeRDP_MultiTouchInput, opts.enableMultiTouch ? TRUE : FALSE);
         freerdp_settings_set_bool(settings, FreeRDP_SoftwareGdi, TRUE);
 
         switch (opts.codecMode) {
@@ -978,7 +945,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
             freerdp_free(instance);
             if (isCurrent) {
                 _running.store(false);
-                [self.delegate bridgeDidDisconnectWithError:msg];
+                [self.delegate bridgeDidDisconnectWithErrorCode:err message:msg];
             }
             return;
         }
@@ -1003,6 +970,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                                 transportSummary:transportDesc];
 
         NSString *disconnectReason = nil;
+        uint32_t disconnectErrorCode = 0;
         HANDLE handles[MAXIMUM_WAIT_OBJECTS] = { 0 };
 
         while (_running.load() && _sessionGeneration.load() == myGen && !freerdp_shall_disconnect_context(instance->context)) {
@@ -1013,6 +981,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 DWORD count = freerdp_get_event_handles(instance->context, handles, MAXIMUM_WAIT_OBJECTS - 1);
                 if (count == 0) {
                     disconnectReason = @"事件句柄获取失败";
+                    disconnectErrorCode = 0x0002000D;
                     break;
                 }
                 if (_inputEvent) {
@@ -1022,6 +991,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 DWORD status = WaitForMultipleObjects(count, handles, FALSE, 50);
                 if (status == WAIT_FAILED) {
                     disconnectReason = @"等待网络事件失败";
+                    disconnectErrorCode = 0x0002000D;
                     break;
                 }
 
@@ -1030,6 +1000,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
                 if (!freerdp_check_event_handles(instance->context)) {
                     const UINT32 err = freerdp_get_last_error(instance->context);
                     NSString *detail = duo_take_last_wlog_error();
+                    disconnectErrorCode = err;
                     if (err != FREERDP_ERROR_NONE) {
                         disconnectReason = detail.length > 0
                             ? [NSString stringWithFormat:@"会话中断 (0x%08X): %s\n%@", err, freerdp_get_last_error_string(err), detail]
@@ -1047,6 +1018,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         const bool isCurrent = (_sessionGeneration.load() == myGen);
         if (!disconnectReason && isCurrent && _running.load()) {
             const UINT32 err = freerdp_get_last_error(instance->context);
+            disconnectErrorCode = err;
             if (err != FREERDP_ERROR_NONE) {
                 disconnectReason = [NSString stringWithFormat:@"远端断开 (0x%08X): %s", err, freerdp_get_last_error_string(err)];
             } else {
@@ -1067,7 +1039,7 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
         if (isCurrent) {
             _connected.store(false);
             _running.store(false);
-            [self.delegate bridgeDidDisconnectWithError:disconnectReason];
+            [self.delegate bridgeDidDisconnectWithErrorCode:disconnectErrorCode message:disconnectReason];
         }
     }
 }
@@ -1077,15 +1049,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 - (void)sendMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {
     DuoInputCommand cmd;
     cmd.kind = DuoInputKind::Mouse;
-    cmd.flags = flags;
-    cmd.x = x;
-    cmd.y = y;
-    [self enqueueInputCommand:cmd];
-}
-
-- (void)sendExtendedMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {
-    DuoInputCommand cmd;
-    cmd.kind = DuoInputKind::ExtendedMouse;
     cmd.flags = flags;
     cmd.x = x;
     cmd.y = y;
@@ -1137,33 +1100,6 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
     [self enqueueInputCommand:cmd];
 }
 
-- (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    DuoInputCommand cmd;
-    cmd.kind = DuoInputKind::TouchBegin;
-    cmd.touchID = touchID;
-    cmd.touchX = x;
-    cmd.touchY = y;
-    [self enqueueInputCommand:cmd];
-}
-
-- (void)sendTouchUpdateWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    DuoInputCommand cmd;
-    cmd.kind = DuoInputKind::TouchUpdate;
-    cmd.touchID = touchID;
-    cmd.touchX = x;
-    cmd.touchY = y;
-    [self enqueueInputCommand:cmd];
-}
-
-- (void)sendTouchEndWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {
-    DuoInputCommand cmd;
-    cmd.kind = DuoInputKind::TouchEnd;
-    cmd.touchID = touchID;
-    cmd.touchX = x;
-    cmd.touchY = y;
-    [self enqueueInputCommand:cmd];
-}
-
 @end
 
 #else
@@ -1172,18 +1108,14 @@ static DWORD duo_verify_changed_certificate_ex(freerdp *instance,
 - (BOOL)isConnected { return NO; }
 - (void)connectWithOptions:(DuoRDPConnectionOptions *)options {
     (void)options;
-    [self.delegate bridgeDidDisconnectWithError:@"FreeRDP.xcframework 未链接，请先运行 build-freerdp 流水线"];
+    [self.delegate bridgeDidDisconnectWithErrorCode:0x00020001 message:@"FreeRDP.xcframework 未链接，请先运行 build-freerdp 流水线"];
 }
 - (void)disconnect {}
 - (void)sendMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {}
-- (void)sendExtendedMouseFlags:(uint16_t)flags x:(uint16_t)x y:(uint16_t)y {}
 - (void)sendScancode:(uint16_t)scancode isDown:(BOOL)isDown isExtended:(BOOL)isExtended {}
 - (void)sendUnicodeCodeUnit:(uint16_t)codeUnit isDown:(BOOL)isDown {}
 - (void)requestDesktopResizeWidth:(uint32_t)width height:(uint32_t)height scaleFactor:(uint32_t)scaleFactor {}
 - (void)sendClipboardText:(NSString *)text { (void)text; }
-- (void)sendTouchBeginWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
-- (void)sendTouchUpdateWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
-- (void)sendTouchEndWithID:(int32_t)touchID x:(int32_t)x y:(int32_t)y {}
 @end
 
 #endif

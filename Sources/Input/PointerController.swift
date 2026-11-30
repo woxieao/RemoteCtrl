@@ -148,15 +148,15 @@ public final class PointerController {
         releaseButton(.left)
     }
 
-    public func pressPhysicalButton(_ button: MouseButton) {
+    public func pressPhysicalButton(_ button: PointerButton) {
         pressButton(button, haptic: .mouseDown)
     }
 
-    public func releasePhysicalButton(_ button: MouseButton) {
+    public func releasePhysicalButton(_ button: PointerButton) {
         releaseButton(button)
     }
 
-    public func pressButton(_ button: MouseButton, haptic: ButtonHapticStyle) {
+    public func pressButton(_ button: PointerButton, haptic: ButtonHapticStyle) {
         switch button {
         case .left:
             guard !isLeftButtonHeld else { return }
@@ -175,7 +175,7 @@ public final class PointerController {
         }
     }
 
-    public func releaseButton(_ button: MouseButton) {
+    public func releaseButton(_ button: PointerButton) {
         switch button {
         case .left:
             guard isLeftButtonHeld else { return }
@@ -192,7 +192,7 @@ public final class PointerController {
         }
     }
 
-    public func tapButton(_ button: MouseButton) {
+    public func tapButton(_ button: PointerButton) {
         switch button {
         case .left:
             HapticFeedback.leftClick()
@@ -235,17 +235,21 @@ public final class PointerController {
         let x = UInt16(clamping: Int(remotePosition.x))
         let y = UInt16(clamping: Int(remotePosition.y))
 
+        var inputs: [RemoteInput] = []
         if abs(scrollResidualY) >= 12.0 {
             let emit = Int(scrollResidualY.rounded(.towardZero))
             let clampedEmit = max(-180, min(180, emit))
             scrollResidualY -= CGFloat(emit)
-            engine.sendScroll(delta: Int16(clamping: clampedEmit), horizontal: false, x: x, y: y)
+            inputs.append(.scroll(delta: Int16(clamping: clampedEmit), horizontal: false, x: x, y: y))
         }
         if abs(scrollResidualX) >= 12.0 {
             let emit = Int(scrollResidualX.rounded(.towardZero))
             let clampedEmit = max(-180, min(180, emit))
             scrollResidualX -= CGFloat(emit)
-            engine.sendScroll(delta: Int16(clamping: clampedEmit), horizontal: true, x: x, y: y)
+            inputs.append(.scroll(delta: Int16(clamping: clampedEmit), horizontal: true, x: x, y: y))
+        }
+        if !inputs.isEmpty {
+            engine.send(inputs)
         }
     }
 
@@ -253,22 +257,20 @@ public final class PointerController {
 
     private func sendMove(to point: CGPoint) {
         guard let engine else { return }
-        engine.sendMouse(
-            flags: RemotePointerFlags.move.rawValue,
+        engine.send([.pointerMove(
             x: UInt16(clamping: Int(point.x)),
             y: UInt16(clamping: Int(point.y))
-        )
+        )])
     }
 
-    private func sendButton(_ button: MouseButton, isDown: Bool) {
+    private func sendButton(_ button: PointerButton, isDown: Bool) {
         guard let engine else { return }
-        var flags = button.pointerFlag
-        if isDown { flags.insert(.down) }
-        engine.sendMouse(
-            flags: flags.rawValue,
+        engine.send([.pointerButton(
+            button,
+            down: isDown,
             x: UInt16(clamping: Int(remotePosition.x)),
             y: UInt16(clamping: Int(remotePosition.y))
-        )
+        )])
     }
 
     private func clamped(_ point: CGPoint) -> CGPoint {

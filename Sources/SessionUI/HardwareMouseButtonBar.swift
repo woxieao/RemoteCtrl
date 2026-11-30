@@ -51,7 +51,7 @@ public struct HardwareMouseButtonBar: UIViewRepresentable {
 @MainActor
 public final class MouseButtonPairView: UIView {
     private enum SegmentTouch {
-        case mouse(MouseButton)
+        case mouse(PointerButton)
         case centerToggle
     }
 

@@ -2,9 +2,6 @@ import SwiftUI
 import UIKit
 
 /// Unified lower input deck powering iPhone Duo's bottom screen and docked consoles across all postures.
-/// - Single-row integrated top toolbar combining Alt+Tab interactive switch button, on-demand zero-popup Phone Paste,
-///   65%/iOS keyboard toggle & Remote Quick Actions (left) | Divider | Trackpad Toggle · Drag Lock · IME · Collapse · More (right).
-/// - Bottom realistic textless laptop mouse bar (`HardwareMouseButtonBar`) themed by `DeckThemeStore`.
 public struct LowerInputDeckView: View {
     public let session: RemoteSessionController
     public let allowCollapse: Bool
@@ -20,6 +17,8 @@ public struct LowerInputDeckView: View {
     }
 
     public var body: some View {
+        let bridges = session.bridges
+
         GeometryReader { proxy in
             let totalH = proxy.size.height
             let isSpacious = totalH >= 375
@@ -36,38 +35,38 @@ public struct LowerInputDeckView: View {
                     .padding(.horizontal, isSpacious ? 10 : 8)
                     .frame(height: topBarHeight)
 
-                switch session.deck.mode {
+                switch session.deckMode {
                 case .unifiedDeck:
-                    if isSpacious && !session.deck.isTrackpadLocked {
+                    if isSpacious && !session.isTrackpadLocked {
                         Spacer(minLength: 6)
                     }
 
                     let theme = themeStore.current
                     VStack(spacing: isSpacious ? 8 : 5) {
                         UnifiedLaptopDeckSurface(
-                            keyboard: session.keyboard,
-                            pointer: session.pointer,
-                            camera: session.camera,
+                            keyboard: bridges.keyboard,
+                            pointer: bridges.pointer,
+                            camera: bridges.camera,
                             enableTrackpadMorph: session.isGraphical,
-                            isTrackpadLocked: session.deck.isTrackpadLocked,
+                            isTrackpadLocked: session.isTrackpadLocked,
                             theme: theme
                         )
                         .frame(maxWidth: .infinity)
                         .frame(
-                            height: (isSpacious && !session.deck.isTrackpadLocked) ? goldenKeyboardH : nil
+                            height: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : nil
                         )
                         .frame(
-                            maxHeight: (isSpacious && !session.deck.isTrackpadLocked) ? goldenKeyboardH : .infinity
+                            maxHeight: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : .infinity
                         )
 
                         if session.isGraphical {
                             HardwareMouseButtonBar(
-                                pointer: session.pointer,
-                                isTrackpadMode: session.deck.isTrackpadLocked,
+                                pointer: bridges.pointer,
+                                isTrackpadMode: session.isTrackpadLocked,
                                 compact: !isSpacious,
                                 theme: theme
                             ) {
-                                session.deck.toggleTrackpadLock()
+                                session.toggleTrackpad()
                             }
                             .frame(height: mouseBarHeight)
                             .clipShape(RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous))
@@ -84,14 +83,17 @@ public struct LowerInputDeckView: View {
                     VStack {
                         Spacer(minLength: 8)
                         Button {
-                            session.deck.showUnifiedDeck(lockTrackpad: false)
+                            session.showKeyboardDeck()
                         } label: {
-                            Label(L10n.t(zh: "切回物理键盘", en: "Back to Keyboard", ja: "キーボードへ戻る", ko: "키보드로 돌아가기"), systemImage: "keyboard")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white.opacity(0.85))
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 8)
-                                .background(Color.white.opacity(0.10), in: Capsule())
+                            Label(
+                                L10n.t(zh: "切回物理键盘", en: "Back to Keyboard", ja: "キーボードへ戻る", ko: "키보드로 돌아가기"),
+                                systemImage: "keyboard"
+                            )
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Color.white.opacity(0.10), in: Capsule())
                         }
                         .buttonStyle(.plain)
                         Spacer()
@@ -102,7 +104,7 @@ public struct LowerInputDeckView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(themeStore.current.deckBackground.swiftUIColor)
             .overlay(alignment: .top) {
-                if showFirstConnectOnboarding && session.isGraphical && session.deck.mode == .unifiedDeck {
+                if showFirstConnectOnboarding && session.isGraphical && session.deckMode == .unifiedDeck {
                     DeckOnboardingOverlay {
                         withAnimation(.easeOut(duration: 0.2)) {
                             showFirstConnectOnboarding = false
@@ -119,7 +121,7 @@ public struct LowerInputDeckView: View {
                     }
                 }
             }
-            .onChange(of: session.deck.isTrackpadLocked) { _, locked in
+            .onChange(of: session.isTrackpadLocked) { _, locked in
                 if locked && showFirstConnectOnboarding {
                     DeckOnboardingOverlay.markSeen()
                     withAnimation(.easeOut(duration: 0.2)) {
@@ -133,13 +135,13 @@ public struct LowerInputDeckView: View {
         }
     }
 
-    // MARK: - Single-Row Integrated Top Bar (Phone Paste + Remote Quick Actions | Divider | Local Controls)
+    // MARK: - Single-Row Integrated Top Bar
 
     private func unifiedTopBar(spacious: Bool) -> some View {
         let btnW: CGFloat = spacious ? 36 : 32
         let btnH: CGFloat = spacious ? 30 : 26
         let iconSize: CGFloat = spacious ? 13.5 : 12.5
-        let actions = session.keyboard.layout.makeQuickActions()
+        let actions = session.quickActions
         let theme = themeStore.current
         let fg = theme.topBarForeground.swiftUIColor
         let pillBg = theme.topBarPillFill.swiftUIColor
@@ -151,15 +153,17 @@ public struct LowerInputDeckView: View {
 
             if session.isGraphical {
                 WindowSwitchShortcutButton(
-                    keyboard: session.keyboard,
+                    isMacOS: session.keyboardOS == .macOS,
+                    isActive: session.isWindowSwitcherActive,
                     theme: theme,
                     spacious: spacious
-                )
+                ) { shortcut in
+                    session.performShortcut(shortcut)
+                }
                 .frame(width: spacious ? 76 : 66, height: btnH)
                 .fixedSize(horizontal: true, vertical: false)
             }
 
-            // Left: On-demand zero-popup Phone Paste (native SwiftUI PasteButton) + Remote quick actions
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     if session.hasPendingLocalClipboardText && session.isConnected {
@@ -179,27 +183,27 @@ public struct LowerInputDeckView: View {
                     }
 
                     Button {
-                        session.keyboard.toggleDensityMode()
+                        session.toggleKeyboardDensityMode()
                     } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: session.keyboard.densityMode == .compactPhone ? "keyboard" : "iphone")
+                            Image(systemName: session.keyboardDensityMode == .compactPhone ? "keyboard" : "iphone")
                                 .font(.system(size: spacious ? 11.0 : 10.5, weight: .semibold))
-                            Text(session.keyboard.densityMode == .compactPhone ? "65%" : "iOS")
+                            Text(session.keyboardDensityMode == .compactPhone ? "65%" : "iOS")
                                 .font(.system(size: spacious ? 11.0 : 10.5, weight: .semibold))
                         }
-                        .foregroundStyle(session.keyboard.densityMode == .compactPhone ? Color.white : fg)
+                        .foregroundStyle(session.keyboardDensityMode == .compactPhone ? Color.white : fg)
                         .padding(.horizontal, spacious ? 9 : 7)
                         .frame(height: btnH)
                         .background(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(session.keyboard.densityMode == .compactPhone ? Color.accentColor : pillBg)
+                                .fill(session.keyboardDensityMode == .compactPhone ? Color.accentColor : pillBg)
                         )
                     }
                     .buttonStyle(.plain)
 
                     ForEach(actions) { action in
                         Button {
-                            session.keyboard.triggerQuickAction(action)
+                            session.triggerQuickAction(action)
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: action.symbolName)
@@ -222,46 +226,44 @@ public struct LowerInputDeckView: View {
             }
             .frame(maxWidth: .infinity)
 
-            // Crisp visual separator between remote actions and local controls
             Rectangle()
                 .fill(theme.topBarDivider.swiftUIColor)
                 .frame(width: 1, height: spacious ? 18 : 14)
 
-            // Right: Streamlined local controls (Trackpad/Keyboard · Drag Lock · System IME · Collapse · More)
             HStack(spacing: spacious ? 5 : 4) {
                 if session.isGraphical {
                     topMicroButton(
-                        symbol: session.deck.isTrackpadLocked ? "keyboard" : "rectangle.and.hand.point.up.left",
-                        active: session.deck.isTrackpadLocked,
+                        symbol: session.isTrackpadLocked ? "keyboard" : "rectangle.and.hand.point.up.left",
+                        active: session.isTrackpadLocked,
                         label: L10n.t(zh: "切换触控板/键盘", en: "Toggle Trackpad / Keyboard"),
                         width: btnW,
                         height: btnH,
                         iconSize: iconSize
                     ) {
-                        session.deck.toggleTrackpadLock()
+                        session.toggleTrackpad()
                     }
 
                     topMicroButton(
                         symbol: "hand.draw",
-                        active: session.pointer.dragLockEnabled,
+                        active: session.isDragLockEnabled,
                         label: L10n.t(zh: "拖拽模式", en: "Drag Lock"),
                         width: btnW,
                         height: btnH,
                         iconSize: iconSize
                     ) {
-                        session.pointer.toggleDragLock()
+                        session.toggleDragLock()
                     }
                 }
 
                 topMicroButton(
                     symbol: "globe",
-                    active: session.deck.mode == .systemKeyboard,
+                    active: session.deckMode == .systemKeyboard,
                     label: L10n.t(zh: "系统输入法", en: "System Keyboard"),
                     width: btnW,
                     height: btnH,
                     iconSize: iconSize
                 ) {
-                    session.deck.toggleSystemKeyboard()
+                    session.toggleSystemKeyboard()
                 }
 
                 if allowCollapse {
@@ -273,12 +275,22 @@ public struct LowerInputDeckView: View {
                         height: btnH,
                         iconSize: iconSize
                     ) {
-                        session.deck.showUnifiedDeck(lockTrackpad: false)
-                        session.posture.setConsoleDrawerExpanded(false)
+                        session.collapseDeck()
                     }
                 }
 
-                moreMenu(width: btnW, height: btnH, iconSize: iconSize)
+                SessionMoreMenu(
+                    session: session,
+                    includesDeckAppearance: true,
+                    showInputGuide: $showInputGuide,
+                    onDisconnect: onDisconnect
+                ) {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: iconSize, weight: .semibold))
+                        .foregroundStyle(themeStore.current.topBarForeground.swiftUIColor)
+                        .frame(width: btnW, height: btnH)
+                        .background(themeStore.current.topBarPillFill.swiftUIColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
             }
             .fixedSize(horizontal: true, vertical: false)
         }
@@ -307,129 +319,31 @@ public struct LowerInputDeckView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
     }
-
-    private func moreMenu(width: CGFloat, height: CGFloat, iconSize: CGFloat) -> some View {
-        Menu {
-            if session.isGraphical {
-                Picker(L10n.t(zh: "视口操作方式", en: "Viewport Mode", ja: "ビューポート操作", ko: "뷰포트 모드"), selection: Binding(
-                    get: { session.pointer.mode },
-                    set: { session.pointer.setMode($0) }
-                )) {
-                    ForEach(PointerInputMode.allCases) { mode in
-                        Label(mode.rawValue, systemImage: mode.systemImage).tag(mode)
-                    }
-                }
-
-                Button {
-                    session.resetViewportOverview()
-                } label: {
-                    Label(L10n.t(zh: "还原 100% 完整画面", en: "Reset 100% View", ja: "100% 表示に戻す", ko: "100% 화면으로 복원"), systemImage: "arrow.up.left.and.down.right.magnifyingglass")
-                }
-            }
-
-            Menu(L10n.t(
-                zh: "笔记本皮肤 (\(themeStore.selectedID.displayName))",
-                en: "Deck Skin (\(themeStore.selectedID.displayName))"
-            )) {
-                ForEach(DeckThemeID.allCases) { themeID in
-                    Button {
-                        themeStore.selectedID = themeID
-                        HapticFeedback.modeSwitch()
-                    } label: {
-                        if themeStore.selectedID == themeID {
-                            Label(themeID.displayName, systemImage: "checkmark")
-                        } else {
-                            Text(themeID.displayName)
-                        }
-                    }
-                }
-            }
-
-            Menu(L10n.t(
-                zh: "键盘样式 (\(session.keyboard.densityMode == .full65 ? "65% 物理" : "iPhone 极简"))",
-                en: "Keyboard (\(session.keyboard.densityMode == .full65 ? "65% Full" : "iPhone Compact"))"
-            )) {
-                Button {
-                    session.keyboard.setDensityMode(.full65)
-                } label: {
-                    if session.keyboard.densityMode == .full65 {
-                        Label(L10n.t(zh: "65% 全功能物理键盘", en: "65% Full Physical Keyboard"), systemImage: "checkmark")
-                    } else {
-                        Text(L10n.t(zh: "65% 全功能物理键盘", en: "65% Full Physical Keyboard"))
-                    }
-                }
-                Button {
-                    session.keyboard.setDensityMode(.compactPhone)
-                } label: {
-                    if session.keyboard.densityMode == .compactPhone {
-                        Label(L10n.t(zh: "iPhone 极简键盘（1:1 复刻）", en: "iPhone Compact Keyboard (1:1)"), systemImage: "checkmark")
-                    } else {
-                        Text(L10n.t(zh: "iPhone 极简键盘（1:1 复刻）", en: "iPhone Compact Keyboard (1:1)"))
-                    }
-                }
-            }
-
-            Menu("\(L10n.t(zh: "键盘系统映射", en: "Keyboard OS", ja: "キーボード配列", ko: "키보드 OS")) (\(session.keyboard.activeOS.displayTitle))") {
-                ForEach(RemoteKeyboardOS.allCases) { os in
-                    Button {
-                        session.keyboard.setOS(os)
-                    } label: {
-                        if session.keyboard.activeOS == os {
-                            Label(os.displayTitle, systemImage: "checkmark")
-                        } else {
-                            Text(os.displayTitle)
-                        }
-                    }
-                }
-            }
-
-            Button {
-                showInputGuide = true
-            } label: {
-                Label(L10n.t(zh: "键鼠与手势指南", en: "Keyboard & Trackpad Guide", ja: "操作ガイド", ko: "키보드 및 트랙패드 가이드"), systemImage: "questionmark.circle")
-            }
-
-            Button {
-                session.showDebugHUD.toggle()
-            } label: {
-                Label(
-                    session.showDebugHUD
-                        ? L10n.t(zh: "隐藏诊断面板", en: "Hide Diagnostics", ja: "診断パネルを隠す", ko: "진단 패널 숨기기")
-                        : L10n.t(zh: "显示诊断面板", en: "Show Diagnostics", ja: "診断パネルを表示", ko: "진단 패널 표시"),
-                    systemImage: "ladybug"
-                )
-            }
-
-            Divider()
-
-            Button(role: .destructive, action: onDisconnect) {
-                Label(L10n.t(zh: "断开连接", en: "Disconnect", ja: "切断", ko: "연결 끊기"), systemImage: "xmark.circle")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: iconSize, weight: .semibold))
-                .foregroundStyle(themeStore.current.topBarForeground.swiftUIColor)
-                .frame(width: width, height: height)
-                .background(themeStore.current.topBarPillFill.swiftUIColor, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        }
-    }
 }
 
-// MARK: - Interactive Alt+Tab / Cmd+Tab Shortcut Button (Tap=Quick Switch, Hold=Open Switcher + Slide/Upper-Screen Tap)
+// MARK: - Interactive Alt+Tab / Cmd+Tab Shortcut Button
 
 private struct WindowSwitchShortcutButton: UIViewRepresentable {
-    let keyboard: KeyboardController
+    let isMacOS: Bool
+    let isActive: Bool
     let theme: DeckTheme
     let spacious: Bool
+    let onPerformShortcut: @MainActor (RemoteShortcut) -> Void
 
     func makeUIView(context: Context) -> WindowSwitchShortcutUIView {
-        WindowSwitchShortcutUIView(keyboard: keyboard, theme: theme, spacious: spacious)
+        WindowSwitchShortcutUIView(
+            isMacOS: isMacOS,
+            theme: theme,
+            spacious: spacious,
+            onPerformShortcut: onPerformShortcut
+        )
     }
 
     func updateUIView(_ uiView: WindowSwitchShortcutUIView, context: Context) {
+        uiView.onPerformShortcut = onPerformShortcut
         uiView.sync(
-            isMacOS: keyboard.activeOS == .macOS,
-            isActive: keyboard.isWindowSwitcherActive,
+            isMacOS: isMacOS,
+            isActive: isActive,
             theme: theme,
             spacious: spacious
         )
@@ -438,8 +352,10 @@ private struct WindowSwitchShortcutButton: UIViewRepresentable {
 
 @MainActor
 private final class WindowSwitchShortcutUIView: UIView {
-    private let keyboard: KeyboardController
+    private var isMacOS: Bool
     private var theme: DeckTheme
+    var onPerformShortcut: @MainActor (RemoteShortcut) -> Void
+
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let stack = UIStackView()
@@ -448,12 +364,18 @@ private final class WindowSwitchShortcutUIView: UIView {
     private var holdTask: Task<Void, Never>?
     private var isHoldingSwitcher: Bool = false
     private var lastStepX: CGFloat = 0
-    private let stepStrideX: CGFloat = 36.0
-    private let holdThresholdMs: Int = 220
+    private let stepStrideX: CGFloat = CGFloat(InteractionTuning.Trackpad.topBarWindowSwitchStepX)
+    private let holdThresholdMs: Int = InteractionTuning.Trackpad.topBarWindowSwitchHoldMs
 
-    init(keyboard: KeyboardController, theme: DeckTheme, spacious: Bool) {
-        self.keyboard = keyboard
+    init(
+        isMacOS: Bool,
+        theme: DeckTheme,
+        spacious: Bool,
+        onPerformShortcut: @escaping @MainActor (RemoteShortcut) -> Void
+    ) {
+        self.isMacOS = isMacOS
         self.theme = theme
+        self.onPerformShortcut = onPerformShortcut
         super.init(frame: .zero)
 
         layer.cornerRadius = 7
@@ -478,13 +400,14 @@ private final class WindowSwitchShortcutUIView: UIView {
             stack.centerYAnchor.constraint(equalTo: centerYAnchor)
         ])
 
-        sync(isMacOS: keyboard.activeOS == .macOS, isActive: false, theme: theme, spacious: spacious)
+        sync(isMacOS: isMacOS, isActive: false, theme: theme, spacious: spacious)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
     func sync(isMacOS: Bool, isActive: Bool, theme: DeckTheme, spacious: Bool) {
+        self.isMacOS = isMacOS
         self.theme = theme
         let highlighted = isActive || isHoldingSwitcher
         let symConfig = UIImage.SymbolConfiguration(pointSize: spacious ? 11.0 : 10.5, weight: .semibold)
@@ -515,8 +438,8 @@ private final class WindowSwitchShortcutUIView: UIView {
             guard !Task.isCancelled, let self, self.activeTouchID == id else { return }
             self.isHoldingSwitcher = true
             HapticFeedback.modeSwitch()
-            self.keyboard.beginTrackpadWindowSwitch(forward: true)
-            self.sync(isMacOS: self.keyboard.activeOS == .macOS, isActive: true, theme: self.theme, spacious: self.bounds.height >= 29)
+            self.onPerformShortcut(.windowSwitchBegin(forward: true))
+            self.sync(isMacOS: self.isMacOS, isActive: true, theme: self.theme, spacious: self.bounds.height >= 29)
         }
     }
 
@@ -528,7 +451,7 @@ private final class WindowSwitchShortcutUIView: UIView {
         var dx = x - lastStepX
         while abs(dx) >= stepStrideX {
             let forward = dx > 0
-            keyboard.stepTrackpadWindowSwitch(forward: forward)
+            onPerformShortcut(.windowSwitchStep(forward: forward))
             HapticFeedback.keyTap()
             lastStepX += forward ? stepStrideX : -stepStrideX
             dx = x - lastStepX
@@ -552,11 +475,11 @@ private final class WindowSwitchShortcutUIView: UIView {
 
         if isHoldingSwitcher {
             isHoldingSwitcher = false
-            keyboard.endTrackpadWindowSwitch()
+            onPerformShortcut(.windowSwitchEnd)
         } else if !cancelled {
             HapticFeedback.keyTap()
-            keyboard.triggerQuickWindowSwitch()
+            onPerformShortcut(.quickWindowSwitch)
         }
-        sync(isMacOS: keyboard.activeOS == .macOS, isActive: false, theme: theme, spacious: bounds.height >= 29)
+        sync(isMacOS: isMacOS, isActive: false, theme: theme, spacious: bounds.height >= 29)
     }
 }

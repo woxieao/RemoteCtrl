@@ -19,6 +19,19 @@ settings:
     CLANG_ENABLE_MODULES: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
 
+packages:
+  DecktopCore:
+    path: Packages/DecktopCore
+  SwiftNIO:
+    url: https://github.com/apple/swift-nio.git
+    from: "2.81.0"
+  SwiftNIOSSH:
+    url: https://github.com/apple/swift-nio-ssh.git
+    from: "0.15.0"
+  SwiftTerm:
+    url: https://github.com/migueldeicaza/SwiftTerm.git
+    from: "1.99.0"
+
 targets:
   DuoRDP:
     type: application
@@ -60,11 +73,23 @@ targets:
     dependencies:
       - target: DuoRDPWidget
         embed: true
+      - package: DecktopCore
+      - package: SwiftNIO
+        product: NIOCore
+      - package: SwiftNIO
+        product: NIOPosix
+      - package: SwiftNIO
+        product: NIOFoundationCompat
+      - package: SwiftNIOSSH
+        product: NIOSSH
+      - package: SwiftTerm
+        product: SwiftTerm
       - framework: Vendor/Frameworks/FreeRDP.xcframework
         embed: false
       - framework: Vendor/Frameworks/OpenSSL.xcframework
         embed: false
       - sdk: ActivityKit.framework
+      - sdk: CryptoKit.framework
       - sdk: Metal.framework
       - sdk: MetalKit.framework
       - sdk: VideoToolbox.framework

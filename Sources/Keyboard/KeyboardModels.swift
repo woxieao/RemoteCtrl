@@ -22,27 +22,6 @@ public enum CompactKeyboardLayer: Sendable, Equatable {
     case symbols
 }
 
-public enum ModifierLatchState: Sendable {
-    case off
-    case oneShot
-    case locked
-
-    public var isActive: Bool { self != .off }
-}
-
-/// Visual & behavioral phase of a hardware keyboard modifier (Ctrl / Alt / Win / Shift / Fn).
-public enum HardwareModifierPhase: Sendable, Equatable {
-    case off
-    /// Single-tap sticky: highlighted blue/cyan, armed for the next key and auto-released upon execution.
-    case latched
-    /// Held simultaneously while tapping another key or scrolling: releases cleanly on finger lift.
-    case holding
-    /// Long-press locked (>= 360ms): mechanical lock haptic + white border + top-right lock icon; stays active until tapped again.
-    case locked
-
-    public var isActive: Bool { self != .off }
-}
-
 public enum KeyCapRole: Sendable {
     case character
     case modifier
@@ -61,9 +40,11 @@ public struct KeyCap: Identifiable, Sendable {
     public let symbolName: String?
     public let widthWeight: CGFloat
     public let role: KeyCapRole
-    public let descriptor: RemoteKeyDescriptor?
-    public let fnDescriptor: RemoteKeyDescriptor?
+    public let key: LogicalKey?
+    public let fnKey: LogicalKey?
     public let fnLabel: String?
+    public let modifier: ModifierKey?
+    public let layerTarget: CompactKeyboardLayer?
     public let text: String?
     public let requiresShift: Bool
     public let repeatable: Bool
@@ -75,9 +56,11 @@ public struct KeyCap: Identifiable, Sendable {
         symbolName: String? = nil,
         widthWeight: CGFloat = 1.0,
         role: KeyCapRole,
-        descriptor: RemoteKeyDescriptor? = nil,
-        fnDescriptor: RemoteKeyDescriptor? = nil,
+        key: LogicalKey? = nil,
+        fnKey: LogicalKey? = nil,
         fnLabel: String? = nil,
+        modifier: ModifierKey? = nil,
+        layerTarget: CompactKeyboardLayer? = nil,
         text: String? = nil,
         requiresShift: Bool = false,
         repeatable: Bool = false
@@ -88,16 +71,14 @@ public struct KeyCap: Identifiable, Sendable {
         self.symbolName = symbolName
         self.widthWeight = widthWeight
         self.role = role
-        self.descriptor = descriptor
-        self.fnDescriptor = fnDescriptor
+        self.key = key
+        self.fnKey = fnKey
         self.fnLabel = fnLabel
+        self.modifier = modifier
+        self.layerTarget = layerTarget
         self.text = text
         self.requiresShift = requiresShift
         self.repeatable = repeatable
-    }
-
-    public var isModifierOrFn: Bool {
-        role == .modifier || role == .fnToggle
     }
 
     public var isSingleASCIILetter: Bool {
@@ -112,7 +93,7 @@ public struct KeyCap: Identifiable, Sendable {
         label: String? = nil,
         shiftLabel: String? = nil,
         widthWeight: CGFloat = 1.0,
-        fnDescriptor: RemoteKeyDescriptor? = nil,
+        fnKey: LogicalKey? = nil,
         fnLabel: String? = nil
     ) -> KeyCap {
         let primary = label ?? String(char).uppercased()
@@ -122,8 +103,8 @@ public struct KeyCap: Identifiable, Sendable {
             shiftLabel: shiftLabel,
             widthWeight: widthWeight,
             role: .character,
-            descriptor: RemoteKeyboardPresets.physicalKey(forASCII: char),
-            fnDescriptor: fnDescriptor,
+            key: LogicalKey(character: char),
+            fnKey: fnKey,
             fnLabel: fnLabel,
             text: String(char),
             repeatable: true
@@ -135,15 +116,16 @@ public struct KeyCap: Identifiable, Sendable {
         label: String,
         symbolName: String? = nil,
         widthWeight: CGFloat = 1.0,
-        descriptor: RemoteKeyDescriptor
+        key: LogicalKey
     ) -> KeyCap {
         KeyCap(
-            id: id ?? "mod-\(descriptor.id)",
+            id: id ?? "mod-\(key)",
             label: label,
             symbolName: symbolName,
             widthWeight: widthWeight,
             role: .modifier,
-            descriptor: descriptor,
+            key: key,
+            modifier: ModifierKey(logicalKey: key),
             repeatable: false
         )
     }
@@ -153,20 +135,20 @@ public struct KeyCap: Identifiable, Sendable {
         label: String,
         symbolName: String? = nil,
         widthWeight: CGFloat = 1.0,
-        descriptor: RemoteKeyDescriptor,
-        fnDescriptor: RemoteKeyDescriptor? = nil,
+        key: LogicalKey,
+        fnKey: LogicalKey? = nil,
         fnLabel: String? = nil,
         role: KeyCapRole = .action,
         repeatable: Bool = false
     ) -> KeyCap {
         KeyCap(
-            id: id ?? "spec-\(descriptor.id)-\(label)",
+            id: id ?? "spec-\(key)-\(label)",
             label: label,
             symbolName: symbolName,
             widthWeight: widthWeight,
             role: role,
-            descriptor: descriptor,
-            fnDescriptor: fnDescriptor,
+            key: key,
+            fnKey: fnKey,
             fnLabel: fnLabel,
             repeatable: repeatable
         )
@@ -182,15 +164,27 @@ public struct KeyCap: Identifiable, Sendable {
             label: display,
             widthWeight: widthWeight,
             role: .character,
-            descriptor: RemoteKeyboardPresets.physicalKey(forASCII: baseASCII),
+            key: LogicalKey(character: baseASCII),
             text: display,
             requiresShift: true,
             repeatable: true
         )
     }
 
-    public static func layerKey(id: String, label: String, widthWeight: CGFloat = 1.35) -> KeyCap {
-        KeyCap(id: id, label: label, widthWeight: widthWeight, role: .layerSwitch, repeatable: false)
+    public static func layerKey(
+        id: String,
+        label: String,
+        target: CompactKeyboardLayer,
+        widthWeight: CGFloat = 1.35
+    ) -> KeyCap {
+        KeyCap(
+            id: id,
+            label: label,
+            widthWeight: widthWeight,
+            role: .layerSwitch,
+            layerTarget: target,
+            repeatable: false
+        )
     }
 
     public static func symbol(_ text: String) -> KeyCap {
@@ -220,31 +214,22 @@ public struct KeyboardRow: Identifiable, Sendable {
     }
 }
 
-/// High-frequency OS shortcut rendered in the native iOS keyboard's inputAccessoryView.
+/// High-frequency OS shortcut rendered in the top bar and the native iOS keyboard's inputAccessoryView.
 public struct KeyboardQuickAction: Identifiable, Sendable {
     public let id: String
     public let title: String
     public let symbolName: String
-    public let modifiers: [RemoteKeyDescriptor]
-    public let key: RemoteKeyDescriptor?
-    public let asciiChar: Character?
-    public let terminalByte: UInt8?
+    public let shortcut: RemoteShortcut
 
     public init(
         id: String? = nil,
         title: String,
         symbolName: String,
-        modifiers: [RemoteKeyDescriptor] = [],
-        key: RemoteKeyDescriptor? = nil,
-        asciiChar: Character? = nil,
-        terminalByte: UInt8? = nil
+        shortcut: RemoteShortcut
     ) {
         self.id = id ?? "\(title)-\(symbolName)"
         self.title = title
         self.symbolName = symbolName
-        self.modifiers = modifiers
-        self.key = key
-        self.asciiChar = asciiChar
-        self.terminalByte = terminalByte
+        self.shortcut = shortcut
     }
 }

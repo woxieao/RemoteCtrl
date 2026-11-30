@@ -3,6 +3,8 @@
 *.xcworkspace/
 build/
 DerivedData/
+.build/
+.swiftpm/
 dist/
 *.ipa
 *.dSYM.zip

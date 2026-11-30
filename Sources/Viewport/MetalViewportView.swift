@@ -13,15 +13,15 @@ private struct ViewportUniforms {
 }
 
 /// Thin Metal viewport bridge that renders remote frames at up to 120Hz (100% Aspect-Fit at scale 1.0)
-/// and delegates all pointer gestures to the shared `PointerController`.
+/// and delegates pointer gestures to `PointerController` and tap disambiguation to `onViewportTap`.
 public struct MetalViewportView: UIViewRepresentable {
     public let camera: ViewportCamera
     public let pointer: PointerController
-    public let keyboard: KeyboardController
     public let frameBridge: MetalFrameCoordinator
+    public let onViewportTap: @MainActor (CGPoint) -> Void
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(camera: camera, pointer: pointer, keyboard: keyboard, frameBridge: frameBridge)
+        Coordinator(camera: camera, pointer: pointer, frameBridge: frameBridge, onViewportTap: onViewportTap)
     }
 
     public func makeUIView(context: Context) -> MTKView {
@@ -54,8 +54,8 @@ public struct MetalViewportView: UIViewRepresentable {
         // MacBook-style double-tap-and-hold drag
         let tapHoldDrag = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleTapHoldDrag(_:)))
         tapHoldDrag.numberOfTapsRequired = 1
-        tapHoldDrag.minimumPressDuration = 0.08
-        tapHoldDrag.allowableMovement = 32
+        tapHoldDrag.minimumPressDuration = InteractionTuning.Trackpad.viewportTapHoldMinPressSec
+        tapHoldDrag.allowableMovement = CGFloat(InteractionTuning.Trackpad.viewportTapHoldAllowableMovement)
         tapHoldDrag.delegate = context.coordinator
         view.addGestureRecognizer(tapHoldDrag)
 
@@ -72,24 +72,31 @@ public struct MetalViewportView: UIViewRepresentable {
         return view
     }
 
-    public func updateUIView(_ uiView: MTKView, context: Context) {}
+    public func updateUIView(_ uiView: MTKView, context: Context) {
+        context.coordinator.onViewportTap = onViewportTap
+    }
 
     @MainActor
     public final class Coordinator: NSObject, MTKViewDelegate, UIGestureRecognizerDelegate {
         let camera: ViewportCamera
         let pointer: PointerController
-        let keyboard: KeyboardController
         let frameBridge: MetalFrameCoordinator
+        var onViewportTap: @MainActor (CGPoint) -> Void
 
         private var lastDrawTime: CFTimeInterval = CACurrentMediaTime()
         private var lastTwoFingerLoc: CGPoint = .zero
         private var lastTapHoldLoc: CGPoint = .zero
 
-        init(camera: ViewportCamera, pointer: PointerController, keyboard: KeyboardController, frameBridge: MetalFrameCoordinator) {
+        init(
+            camera: ViewportCamera,
+            pointer: PointerController,
+            frameBridge: MetalFrameCoordinator,
+            onViewportTap: @escaping @MainActor (CGPoint) -> Void
+        ) {
             self.camera = camera
             self.pointer = pointer
-            self.keyboard = keyboard
             self.frameBridge = frameBridge
+            self.onViewportTap = onViewportTap
         }
 
         public nonisolated func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
@@ -117,23 +124,7 @@ public struct MetalViewportView: UIViewRepresentable {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view else { return }
             let remote = camera.viewPointToRemote(gesture.location(in: view), in: view.bounds.size)
-
-            // 1. Direct-touch window pick while Alt+Tab / Cmd+Tab switcher is held open
-            if keyboard.isWindowSwitcherActive {
-                pointer.directTap(at: remote)
-                keyboard.endTrackpadWindowSwitch()
-                return
-            }
-
-            // 2. Direct-touch multi-select / range-select while holding Ctrl or Shift on the lower deck
-            if keyboard.hasActivePointerModifier {
-                keyboard.performWithPointerModifiers {
-                    pointer.directTap(at: remote)
-                }
-                return
-            }
-
-            pointer.handleViewportTap(at: remote)
+            onViewportTap(remote)
         }
 
         @objc func handleTwoFingerTap(_ gesture: UITapGestureRecognizer) {
@@ -191,7 +182,11 @@ public struct MetalViewportView: UIViewRepresentable {
                 } else {
                     let delta = CGPoint(x: loc.x - lastTapHoldLoc.x, y: loc.y - lastTapHoldLoc.y)
                     lastTapHoldLoc = loc
-                    pointer.moveCursorByTrackpad(translation: delta, velocity: .zero, sensitivity: 1.25)
+                    pointer.moveCursorByTrackpad(
+                        translation: delta,
+                        velocity: .zero,
+                        sensitivity: CGFloat(InteractionTuning.Trackpad.tapHoldDragSensitivity)
+                    )
                 }
             case .ended, .cancelled, .failed:
                 pointer.endTapHoldDrag()

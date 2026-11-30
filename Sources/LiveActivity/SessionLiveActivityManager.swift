@@ -151,7 +151,12 @@ public final class SessionLiveActivityManager {
             let transport = lastState?.transportLabel ?? ""
             let pausedState = SessionLiveActivityAttributes.ContentState(
                 isConnected: false,
-                statusText: "后台已暂停 · 轻点重连",
+                statusText: L10n.t(
+                    zh: "后台已暂停 · 轻点重连",
+                    en: "Paused in Background · Tap to Reconnect",
+                    ja: "一時停止中 · タップして再接続",
+                    ko: "백그라운드 일시정지 · 탭하여 재연결"
+                ),
                 transportLabel: transport
             )
             lastState = pausedState

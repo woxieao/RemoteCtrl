@@ -13,18 +13,14 @@ public enum PointerInputMode: String, CaseIterable, Identifiable, Sendable {
         case .directTouch: "hand.point.up.left"
         }
     }
-}
 
-public enum MouseButton: Sendable {
-    case left
-    case right
-    case middle
-
-    var pointerFlag: RemotePointerFlags {
+    @MainActor
+    public var displayTitle: String {
         switch self {
-        case .left: .button1
-        case .right: .button2
-        case .middle: .button3
+        case .trackpadCursor:
+            L10n.t(zh: "触控板光标", en: "Trackpad Cursor", ja: "トラックパッドカーソル", ko: "트랙패드 커서")
+        case .directTouch:
+            L10n.t(zh: "直接触控", en: "Direct Touch", ja: "ダイレクトタッチ", ko: "직접 터치")
         }
     }
 }

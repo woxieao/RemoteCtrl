@@ -53,50 +53,6 @@ public struct GraphicalPointerPacket: Sendable {
     }
 }
 
-public struct RemotePointerFlags: OptionSet, Sendable {
-    public let rawValue: UInt16
-    public init(rawValue: UInt16) { self.rawValue = rawValue }
-
-    public static let move = RemotePointerFlags(rawValue: 0x0800)
-    public static let down = RemotePointerFlags(rawValue: 0x8000)
-    public static let button1 = RemotePointerFlags(rawValue: 0x1000) // Left
-    public static let button2 = RemotePointerFlags(rawValue: 0x2000) // Right
-    public static let button3 = RemotePointerFlags(rawValue: 0x4000) // Middle
-    public static let wheel = RemotePointerFlags(rawValue: 0x0200)
-    public static let hWheel = RemotePointerFlags(rawValue: 0x0400)
-    public static let wheelNegative = RemotePointerFlags(rawValue: 0x0100)
-}
-
-/// Protocol-agnostic key representation; each engine translates to its wire format
-/// (RDP Scancode, X11 KeySym for VNC/ARD, or VT100/ANSI escape sequence for SSH).
-public struct RemoteKeyDescriptor: Identifiable, Hashable, Sendable {
-    public let id: String
-    public let label: String
-    public let rdpScancode: UInt16
-    public let rdpExtended: Bool
-    public let x11KeySym: UInt32
-    public let ansiSequence: String?
-    public let isModifier: Bool
-
-    public init(
-        id: String? = nil,
-        label: String,
-        rdpScancode: UInt16,
-        rdpExtended: Bool = false,
-        x11KeySym: UInt32,
-        ansiSequence: String? = nil,
-        isModifier: Bool = false
-    ) {
-        self.id = id ?? label
-        self.label = label
-        self.rdpScancode = rdpScancode
-        self.rdpExtended = rdpExtended
-        self.x11KeySym = x11KeySym
-        self.ansiSequence = ansiSequence
-        self.isModifier = isModifier
-    }
-}
-
 // MARK: - Protocol Capabilities & Base Engine
 
 public struct EngineCapabilities: OptionSet, Sendable {
@@ -104,10 +60,7 @@ public struct EngineCapabilities: OptionSet, Sendable {
     public init(rawValue: UInt32) { self.rawValue = rawValue }
 
     public static let dynamicResize = EngineCapabilities(rawValue: 1 << 0)
-    public static let nativeMultiTouch = EngineCapabilities(rawValue: 1 << 1)
     public static let clipboardSync = EngineCapabilities(rawValue: 1 << 2)
-    public static let udpTransport = EngineCapabilities(rawValue: 1 << 4)
-    public static let hardwareCursor = EngineCapabilities(rawValue: 1 << 5)
 }
 
 public struct ConnectionCredentials: Sendable {
@@ -129,11 +82,45 @@ public struct ConnectionCredentials: Sendable {
     }
 }
 
+/// Everything an engine needs to open one connection attempt.
+public struct ConnectRequest: Sendable {
+    public let endpoint: EndpointTarget
+    public let credentials: ConnectionCredentials
+    public let sshAuthMethod: SSHAuthMethod
+    public let desktopWidth: UInt32
+    public let desktopHeight: UInt32
+    public let enableClipboard: Bool
+    public let codec: VideoCodecPreference
+    public let transport: TransportPreference
+
+    public init(
+        endpoint: EndpointTarget,
+        credentials: ConnectionCredentials,
+        sshAuthMethod: SSHAuthMethod = .password,
+        desktopWidth: UInt32,
+        desktopHeight: UInt32,
+        enableClipboard: Bool,
+        codec: VideoCodecPreference,
+        transport: TransportPreference
+    ) {
+        self.endpoint = endpoint
+        self.credentials = credentials
+        self.sshAuthMethod = sshAuthMethod
+        self.desktopWidth = desktopWidth
+        self.desktopHeight = desktopHeight
+        self.enableClipboard = enableClipboard
+        self.codec = codec
+        self.transport = transport
+    }
+}
+
 public protocol RemoteSessionEngine: AnyObject, Sendable {
     var protocolKind: RemoteProtocolKind { get }
     var capabilities: EngineCapabilities { get }
-    func connect(profile: HostProfile, endpoint: EndpointTarget, credentials: ConnectionCredentials)
+    func connect(_ request: ConnectRequest)
     func disconnect()
+    /// Sends a batch of inputs in order; each engine encodes them into its own wire format.
+    func send(_ inputs: [RemoteInput])
 }
 
 // MARK: - Graphical Desktop Engine (RDP, VNC, Apple ARD)
@@ -141,7 +128,7 @@ public protocol RemoteSessionEngine: AnyObject, Sendable {
 public enum GraphicalSessionEvent: Sendable {
     case connected(width: Int, height: Int, transportSummary: String)
     case dynamicDisplayReady
-    case disconnected(error: String?)
+    case disconnected(SessionError?)
     case frame(GraphicalFramePacket)
     case pointerShape(GraphicalPointerPacket)
     case pointerMoved(x: Int, y: Int)
@@ -151,61 +138,22 @@ public enum GraphicalSessionEvent: Sendable {
 
 public protocol GraphicalDesktopEngine: RemoteSessionEngine {
     var events: AsyncStream<GraphicalSessionEvent> { get }
-    func sendMouse(flags: UInt16, x: UInt16, y: UInt16)
-    func sendScroll(delta: Int16, horizontal: Bool, x: UInt16, y: UInt16)
-    func sendKey(_ key: RemoteKeyDescriptor, isDown: Bool)
-    func sendCombo(modifier: RemoteKeyDescriptor, asciiChar: Character)
-    func sendText(_ text: String)
     func sendClipboardText(_ text: String)
     func requestResize(width: UInt32, height: UInt32, scaleFactor: UInt32)
-    func sendTouchBegin(id: Int32, x: Int32, y: Int32)
-    func sendTouchUpdate(id: Int32, x: Int32, y: Int32)
-    func sendTouchEnd(id: Int32, x: Int32, y: Int32)
 }
 
 // MARK: - Terminal Shell Engine (SSH)
 
 public enum TerminalSessionEvent: Sendable {
     case connected(banner: String)
-    case disconnected(error: String?)
+    case disconnected(SessionError?)
     case output(Data)
-    case titleChanged(String)
     case log(level: LogLevel, message: String)
 }
 
 public protocol TerminalSessionEngine: RemoteSessionEngine {
     var events: AsyncStream<TerminalSessionEvent> { get }
-    func sendRawData(_ data: Data)
-    func sendKey(_ key: RemoteKeyDescriptor, modifiers: Set<RemoteKeyDescriptor>)
-    func sendText(_ text: String)
     func resizeTerminal(columns: Int, rows: Int)
-}
-
-// MARK: - Unified Engine Factory
-
-public enum ActiveSessionEngine: Sendable {
-    case graphical(any GraphicalDesktopEngine)
-    case terminal(any TerminalSessionEngine)
-
-    public var base: any RemoteSessionEngine {
-        switch self {
-        case let .graphical(eng): eng
-        case let .terminal(eng): eng
-        }
-    }
-}
-
-public enum RemoteEngineFactory {
-    public static func makeEngine(for kind: RemoteProtocolKind) -> ActiveSessionEngine {
-        switch kind {
-        case .rdp:
-            return .graphical(FreeRDPGraphicalEngine())
-        case .vnc:
-            return .graphical(RFBGraphicalEngine(protocolKind: .vnc))
-        case .appleARD:
-            return .graphical(RFBGraphicalEngine(protocolKind: .appleARD))
-        case .ssh:
-            return .terminal(SSHTerminalEngine())
-        }
-    }
+    /// Sends pre-encoded terminal response bytes (DSR/DA1 replies, TUI mouse tracking) straight to the PTY.
+    func sendRaw(_ data: Data)
 }

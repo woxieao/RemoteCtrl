@@ -4,9 +4,12 @@ import UIKit
 public struct DebugHUDView: View {
     public let protocolKind: RemoteProtocolKind
     public let desktopSize: CGSize
-    public let posture: DevicePostureCoordinator
+    public let layoutProfile: AdaptiveLayoutProfile
+    public let hingeAngleDegrees: Double?
+    public let isConsoleDrawerExpanded: Bool
     public let fps: Double
     public let transportSummary: String
+    public let onSetConsoleDrawerExpanded: (Bool) -> Void
 
     @State private var logStore = DiagnosticLog.shared
     @State private var hostInput: String = DiagnosticLog.shared.lanLogHost
@@ -24,16 +27,16 @@ public struct DebugHUDView: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    statBadge("形态", posture.layoutProfile.formFactor.rawValue)
-                    statBadge("容器", "\(Int(posture.layoutProfile.containerSize.width))x\(Int(posture.layoutProfile.containerSize.height))")
+                    statBadge("形态", layoutProfile.formFactor.rawValue)
+                    statBadge("容器", "\(Int(layoutProfile.containerSize.width))x\(Int(layoutProfile.containerSize.height))")
                     statBadge("桌面", "\(Int(desktopSize.width))x\(Int(desktopSize.height))")
-                    statBadge("铰链", posture.hingeAngleDegrees.map { String(format: "%.1f°", $0) } ?? "直板机")
+                    statBadge("铰链", hingeAngleDegrees.map { String(format: "%.1f°", $0) } ?? "直板机")
                 }
             }
 
             Toggle("展开底部键鼠面板", isOn: Binding(
-                get: { posture.consoleDrawerExpanded },
-                set: { posture.setConsoleDrawerExpanded($0) }
+                get: { isConsoleDrawerExpanded },
+                set: { onSetConsoleDrawerExpanded($0) }
             ))
             .font(.caption)
 
