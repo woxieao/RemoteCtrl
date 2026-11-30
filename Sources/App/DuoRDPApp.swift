@@ -1,9 +1,26 @@
 import SwiftUI
 import UIKit
 
+@MainActor
+final class DuoRDPAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+    ) -> Bool {
+        SessionLiveActivityManager.cleanupOrphanedActivities()
+        return true
+    }
+
+    func applicationWillTerminate(_ application: UIApplication) {
+        SessionLiveActivityManager.endAllActivitiesSynchronously()
+    }
+}
+
 @main
 struct DuoRDPApp: App {
+    @UIApplicationDelegateAdaptor(DuoRDPAppDelegate.self) private var appDelegate
     @State private var hostStore = HostStore()
+    @State private var langStore = AppLanguageStore.shared
     @State private var activeHost: HostProfile?
 
     var body: some Scene {
@@ -11,6 +28,7 @@ struct DuoRDPApp: App {
             HostListView(store: hostStore) { host in
                 activeHost = host
             }
+            .environment(\.locale, langStore.effectiveLocale)
             .background(
                 GameGradeSessionPresenter(
                     activeHost: $activeHost,
@@ -18,9 +36,10 @@ struct DuoRDPApp: App {
                 )
             )
             .onOpenURL { url in
-                // Triggered when tapping the Dynamic Island or Lock Screen Live Activity (`duordp://resume`).
+                // Triggered when tapping the Dynamic Island or Lock Screen Live Activity (`decktop://resume` or legacy `duordp://resume`).
                 // If an active session is already presented, iOS brings it straight to foreground.
-                guard url.scheme?.lowercased() == "duordp" else { return }
+                let scheme = url.scheme?.lowercased()
+                guard scheme == "decktop" || scheme == "duordp" else { return }
                 if activeHost == nil, let first = hostStore.hosts.first {
                     activeHost = first
                 }

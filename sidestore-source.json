@@ -1,5 +1,5 @@
 {
-  "name": "DuoRDP / RemoteCtrl",
+  "name": "Decktop",
   "subtitle": "Multi-protocol adaptive iOS remote client (RDP / VNC / Apple ARD / SSH)",
   "description": "FreeRDP 3.33.1 + VideoToolbox H.264/AVC444, VNC/ARD & SSH client for iPhone, iPad & iPhone Duo.",
   "identifier": "com.remotectrl.source",
@@ -8,7 +8,7 @@
   "tintColor": "#0A84FF",
   "apps": [
     {
-      "name": "DuoRDP",
+      "name": "Decktop",
       "bundleIdentifier": "com.remotectrl.duordp",
       "developerName": "woxieao",
       "subtitle": "RDP / VNC / Apple ARD / SSH Client",

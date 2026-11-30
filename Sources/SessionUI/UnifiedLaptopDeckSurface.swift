@@ -12,41 +12,52 @@ import UIKit
 public struct UnifiedLaptopDeckSurface: UIViewRepresentable {
     public let keyboard: KeyboardController
     public let pointer: PointerController
+    public let camera: ViewportCamera
     public let enableTrackpadMorph: Bool
     public let isTrackpadLocked: Bool
+    public var theme: DeckTheme = DeckTheme.preset(for: .modernDark)
 
     public init(
         keyboard: KeyboardController,
         pointer: PointerController,
+        camera: ViewportCamera,
         enableTrackpadMorph: Bool,
-        isTrackpadLocked: Bool
+        isTrackpadLocked: Bool,
+        theme: DeckTheme = DeckTheme.preset(for: .modernDark)
     ) {
         self.keyboard = keyboard
         self.pointer = pointer
+        self.camera = camera
         self.enableTrackpadMorph = enableTrackpadMorph
         self.isTrackpadLocked = isTrackpadLocked
+        self.theme = theme
     }
 
     public func makeUIView(context: Context) -> UnifiedLaptopDeckUIView {
         UnifiedLaptopDeckUIView(
             keyboard: keyboard,
             pointer: pointer,
+            camera: camera,
             enableTrackpadMorph: enableTrackpadMorph,
-            isTrackpadLocked: isTrackpadLocked
+            isTrackpadLocked: isTrackpadLocked,
+            theme: theme
         )
     }
 
     public func updateUIView(_ uiView: UnifiedLaptopDeckUIView, context: Context) {
         uiView.sync(
             osKind: keyboard.activeOS,
-            rows: keyboard.layout.makeRows(),
+            densityMode: keyboard.densityMode,
+            compactLayer: keyboard.compactLayer,
+            rows: keyboard.currentRows(),
             modifierPhases: keyboard.hardwareModifierPhases,
             fnPhase: keyboard.fnPhase,
             capsLockOn: keyboard.capsLockIndicator,
             enableTrackpadMorph: enableTrackpadMorph,
             isTrackpadLocked: isTrackpadLocked,
             isDragHighlighted: pointer.dragLockEnabled || pointer.isLeftButtonHeld,
-            isAnyPhysicalButtonHeld: pointer.isLeftButtonHeld || pointer.isRightButtonHeld
+            isAnyPhysicalButtonHeld: pointer.isLeftButtonHeld || pointer.isRightButtonHeld,
+            theme: theme
         )
     }
 }
@@ -67,10 +78,13 @@ public final class UnifiedLaptopDeckUIView: UIView {
         case pendingDisambiguation
         case typing
         case trackpadPendingTap
+        case trackpadRightClickCommitted
         case trackpadMove
+        case trackpadGlideAssistPending
+        case trackpadGlideAssistDrag
         case trackpadTapHoldDrag
         case trackpadScroll
-        case trackpadPinchZoom
+        case trackpadLocalZoom
         case trackpadThreeFingerPending
         case trackpadThreeFingerWindowSwitch
         case trackpadThreeFingerCommitted
@@ -113,10 +127,17 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
     private final class ModifierTouch {
         let cap: KeyCap
+        let startPoint: CGPoint
+        let startTime: TimeInterval
+        let baselineRadius: CGFloat
+        var forceTriggered: Bool = false
         var detentTask: Task<Void, Never>?
 
-        init(cap: KeyCap) {
+        init(cap: KeyCap, point: CGPoint, time: TimeInterval, radius: CGFloat) {
             self.cap = cap
+            self.startPoint = point
+            self.startTime = time
+            self.baselineRadius = max(radius, 12.0)
         }
 
         func cancel() {
@@ -128,6 +149,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
     // Dependencies
     private let keyboard: KeyboardController
     private let pointer: PointerController
+    private let camera: ViewportCamera
 
     // Subviews (120Hz GPU-composited layers)
     private let trackpadPlateView = TrackpadPlateView()
@@ -148,6 +170,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private var smoothedVelocity: CGPoint = .zero
     private var lastScrollCentroid: CGPoint = .zero
     private var initialTwoFingerCentroid: CGPoint = .zero
+    private var lastZoomCentroid: CGPoint = .zero
     private var initialPinchSpan: CGFloat = 0
     private var lastPinchSpan: CGFloat = 0
     private var scrollStartUptime: TimeInterval = 0
@@ -158,6 +181,11 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private var lastTrackpadSingleTapTime: TimeInterval = 0
     private var lastTrackpadSingleTapPoint: CGPoint = .zero
     private var isDoubleTapDragCandidate: Bool = false
+    private var trackpadLongPressTask: Task<Void, Never>?
+    private var primaryTrackpadTouchID: ObjectIdentifier?
+    private var assistClickTouchID: ObjectIdentifier?
+    private var assistClickStartTime: TimeInterval = 0
+    private var assistHoldTask: Task<Void, Never>?
 
     // Ergonomics constants
     private let singleGlideThreshold: CGFloat = 14.0
@@ -165,7 +193,12 @@ public final class UnifiedLaptopDeckUIView: UIView {
     private let twoFingerScrollMinPerFinger: CGFloat = 5.5
     private let twoFingerRolloverWindowSec: TimeInterval = 0.16
     private let lockedTrackpadMoveThreshold: CGFloat = 3.0
-    private let twoFingerPinchMinDelta: CGFloat = 18.0
+    private let trackpadLongPressRightClickMs: Int = 360
+    private let trackpadAssistHoldDragMs: Int = 150
+    private let trackpadAssistTapMaxDurationSec: TimeInterval = 0.24
+    private let trackpadAssistMaxTapMove: CGFloat = 12.0
+    private let twoFingerPinchMinDelta: CGFloat = 24.0
+    private let twoFingerPinchMinRatioDelta: CGFloat = 0.14
     private let threeFingerSwipeVerticalThreshold: CGFloat = 36.0
     private let threeFingerSwipeHorizontalThreshold: CGFloat = 34.0
     private let threeFingerWindowStepX: CGFloat = 54.0
@@ -177,27 +210,35 @@ public final class UnifiedLaptopDeckUIView: UIView {
     public init(
         keyboard: KeyboardController,
         pointer: PointerController,
+        camera: ViewportCamera,
         enableTrackpadMorph: Bool,
-        isTrackpadLocked: Bool
+        isTrackpadLocked: Bool,
+        theme: DeckTheme = DeckTheme.preset(for: .modernDark)
     ) {
         self.keyboard = keyboard
         self.pointer = pointer
+        self.camera = camera
         self.enableTrackpadMorph = enableTrackpadMorph
         self.isTrackpadLocked = enableTrackpadMorph && isTrackpadLocked
         super.init(frame: .zero)
 
         isMultipleTouchEnabled = true
         isOpaque = false
+        clipsToBounds = false
         backgroundColor = .clear
 
         trackpadPlateView.isUserInteractionEnabled = false
         keycapCanvasView.isUserInteractionEnabled = false
+        trackpadPlateView.applyTheme(theme)
+        keycapCanvasView.applyTheme(theme)
         addSubview(trackpadPlateView)
         addSubview(keycapCanvasView)
 
         keycapCanvasView.configure(
             osKind: keyboard.activeOS,
-            rows: keyboard.layout.makeRows(),
+            densityMode: keyboard.densityMode,
+            compactLayer: keyboard.compactLayer,
+            rows: keyboard.currentRows(),
             modifierPhases: keyboard.hardwareModifierPhases,
             fnPhase: keyboard.fnPhase,
             capsLockOn: keyboard.capsLockIndicator
@@ -226,6 +267,8 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
     public func sync(
         osKind: RemoteKeyboardOS,
+        densityMode: KeyboardDensityMode,
+        compactLayer: CompactKeyboardLayer,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
@@ -233,18 +276,23 @@ public final class UnifiedLaptopDeckUIView: UIView {
         enableTrackpadMorph: Bool,
         isTrackpadLocked: Bool,
         isDragHighlighted: Bool,
-        isAnyPhysicalButtonHeld: Bool
+        isAnyPhysicalButtonHeld: Bool,
+        theme: DeckTheme
     ) {
         self.enableTrackpadMorph = enableTrackpadMorph
         let effectiveLock = enableTrackpadMorph && isTrackpadLocked
         let lockChanged = (effectiveLock != self.isTrackpadLocked)
         self.isTrackpadLocked = effectiveLock
 
+        trackpadPlateView.applyTheme(theme)
+        keycapCanvasView.applyTheme(theme)
         trackpadPlateView.setDragHighlighted(isDragHighlighted)
         trackpadPlateView.setShowGestureHint(effectiveLock)
 
         let layoutChanged = keycapCanvasView.sync(
             osKind: osKind,
+            densityMode: densityMode,
+            compactLayer: compactLayer,
             rows: rows,
             modifierPhases: modifierPhases,
             fnPhase: fnPhase,
@@ -323,19 +371,31 @@ public final class UnifiedLaptopDeckUIView: UIView {
         setPresentation(.keyboard, duration: 0.14, haptic: false)
     }
 
+    private func cancelTrackpadTimers() {
+        trackpadLongPressTask?.cancel()
+        trackpadLongPressTask = nil
+        assistHoldTask?.cancel()
+        assistHoldTask = nil
+    }
+
     private func finishLockedTrackpadIfNeeded() {
-        if session == .trackpadMove {
+        cancelTrackpadTimers()
+        if session == .trackpadMove || session == .trackpadGlideAssistPending {
+            pointer.endTrackpadPan()
+        } else if session == .trackpadGlideAssistDrag {
+            pointer.releaseButton(.left)
             pointer.endTrackpadPan()
         } else if session == .trackpadTapHoldDrag {
             pointer.endTapHoldDrag()
-        } else if session == .trackpadPinchZoom {
-            keyboard.endTrackpadPinchZoom()
-            pointer.resetPinchAccumulator()
+        } else if session == .trackpadLocalZoom {
+            camera.snapToOverviewIfNearNormal()
         } else if session == .trackpadThreeFingerWindowSwitch {
             keyboard.endTrackpadWindowSwitch()
         }
         pointer.resetScrollAccumulator()
         surfaceTouches.removeAll()
+        primaryTrackpadTouchID = nil
+        assistClickTouchID = nil
         session = .idle
         isDoubleTapDragCandidate = false
         pendingTrackpadMaxTouches = 0
@@ -362,6 +422,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 setPresentation(.trackpad, duration: 0.10, haptic: true)
                 let st = SurfaceTouch(id: id, cap: nil, point: loc, time: touch.timestamp)
                 surfaceTouches[id] = st
+                primaryTrackpadTouchID = id
                 session = .trackpadMove
                 smoothedVelocity = .zero
                 pointer.beginTrackpadPan()
@@ -369,25 +430,21 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 continue
             }
 
-            // 3. Second finger joins an active quick-glide -> seamlessly enter two-finger scroll
+            // 3. Second finger joins an active quick-glide -> assist click/drag (tap=left click, hold=drag) or co-directional scroll
             if enableTrackpadMorph && session == .trackpadMove {
                 let st = SurfaceTouch(id: id, cap: nil, point: loc, time: touch.timestamp)
                 surfaceTouches[id] = st
                 if surfaceTouches.count == 2 {
-                    pointer.endTrackpadPan()
-                    session = .trackpadScroll
-                    let pts = surfaceTouches.values.map(\.currentPoint)
-                    lastScrollCentroid = midpoint(pts[0], pts[1])
-                    pointer.resetScrollAccumulator()
+                    beginGlideAssistPending(assistID: id, uptime: now)
                 }
                 updateTrackpadHalos()
                 continue
             }
 
-            // 4. Modifier / Fn key -> instant H1 sticky/240ms hold
+            // 4. Modifier / Fn key -> instant sticky, firm-press area acceleration, or 360ms lock
             let hitCap = keycapCanvasView.cap(at: loc)
             if let cap = hitCap, cap.isModifierOrFn {
-                let mod = ModifierTouch(cap: cap)
+                let mod = ModifierTouch(cap: cap, point: loc, time: touch.timestamp, radius: touch.majorRadius)
                 modifierTouches[id] = mod
                 keycapCanvasView.setKeyPressed(cap.id, pressed: true)
                 keyboard.hardwareModifierTouchDown(cap)
@@ -436,6 +493,10 @@ public final class UnifiedLaptopDeckUIView: UIView {
     public override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         for touch in touches {
             let id = ObjectIdentifier(touch)
+            if let mod = modifierTouches[id] {
+                evaluateModifierForcePress(mod: mod, touch: touch)
+                continue
+            }
             guard let st = surfaceTouches[id] else { continue }
             st.lastPoint = st.currentPoint
             st.lastTime = st.lastTime == 0 ? touch.timestamp : st.lastTime
@@ -449,14 +510,17 @@ public final class UnifiedLaptopDeckUIView: UIView {
         case .trackpadPendingTap:
             evaluateLockedTrackpadPendingTap(touches: touches)
 
-        case .trackpadMove, .trackpadTapHoldDrag:
+        case .trackpadMove, .trackpadTapHoldDrag, .trackpadGlideAssistDrag:
             processSingleFingerTrackpadMove(touches: touches)
+
+        case .trackpadGlideAssistPending:
+            evaluateGlideAssistPending(touches: touches)
 
         case .trackpadScroll:
             processTwoFingerTrackpadScroll()
 
-        case .trackpadPinchZoom:
-            processTwoFingerPinchZoom()
+        case .trackpadLocalZoom:
+            processTwoFingerLocalZoom()
 
         case .trackpadThreeFingerPending:
             evaluateThreeFingerPending()
@@ -464,7 +528,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         case .trackpadThreeFingerWindowSwitch:
             processThreeFingerWindowSwitch()
 
-        case .idle, .typing, .trackpadThreeFingerCommitted:
+        case .idle, .typing, .trackpadRightClickCommitted, .trackpadThreeFingerCommitted:
             break
         }
 
@@ -521,6 +585,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 // Single-finger quick glide -> cancel key cleanly (zero stray letter!) and move cursor
                 cancelAllPendingKeyVisuals()
                 setPresentation(.trackpad, duration: 0.10, haptic: true)
+                primaryTrackpadTouchID = st.id
                 session = .trackpadMove
                 smoothedVelocity = .zero
                 pointer.beginTrackpadPan()
@@ -540,15 +605,21 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
         switch session {
         case .idle:
+            cancelTrackpadTimers()
             session = .trackpadPendingTap
+            primaryTrackpadTouchID = id
             pendingTrackpadMaxTouches = 1
             pendingTrackpadStartTime = uptime
             smoothedVelocity = .zero
             let dtFromTap = uptime - lastTrackpadSingleTapTime
             let distFromTap = hypot(loc.x - lastTrackpadSingleTapPoint.x, loc.y - lastTrackpadSingleTapPoint.y)
             isDoubleTapDragCandidate = (dtFromTap <= doubleTapWindowSec && distFromTap <= doubleTapMaxDistance)
+            if !isDoubleTapDragCandidate && !pointer.isLeftButtonHeld && !pointer.isRightButtonHeld {
+                scheduleTrackpadLongPressRightClick(for: id)
+            }
 
         case .trackpadPendingTap:
+            cancelTrackpadTimers()
             pendingTrackpadMaxTouches = max(pendingTrackpadMaxTouches, surfaceTouches.count)
             isDoubleTapDragCandidate = false
             if surfaceTouches.count == 2 {
@@ -564,17 +635,9 @@ public final class UnifiedLaptopDeckUIView: UIView {
 
         case .trackpadMove:
             if surfaceTouches.count == 2 {
-                pointer.endTrackpadPan()
-                let pts = surfaceTouches.values.map(\.currentPoint)
-                let mid = midpoint(pts[0], pts[1])
-                initialTwoFingerCentroid = mid
-                lastScrollCentroid = mid
-                initialPinchSpan = distance(pts[0], pts[1])
-                lastPinchSpan = initialPinchSpan
-                scrollStartUptime = uptime
-                session = .trackpadScroll
-                pointer.resetScrollAccumulator()
+                beginGlideAssistPending(assistID: id, uptime: uptime)
             } else if surfaceTouches.count >= 3 {
+                cancelTrackpadTimers()
                 pointer.endTrackpadPan()
                 pendingTrackpadMaxTouches = max(pendingTrackpadMaxTouches, surfaceTouches.count)
                 enterThreeFingerPending()
@@ -618,19 +681,35 @@ public final class UnifiedLaptopDeckUIView: UIView {
         if active.count == 2 {
             let t1 = active[0]
             let t2 = active[1]
+            let d1 = t1.displacementFromStart
+            let d2 = t2.displacementFromStart
+            let len1 = t1.distanceFromStart
+            let len2 = t2.distanceFromStart
             let centroidNow = midpoint(t1.currentPoint, t2.currentPoint)
             let centroidDist = hypot(centroidNow.x - initialTwoFingerCentroid.x, centroidNow.y - initialTwoFingerCentroid.y)
             let spanNow = distance(t1.currentPoint, t2.currentPoint)
             let spanDelta = spanNow - initialPinchSpan
+            let spanRatio = abs(spanDelta) / max(initialPinchSpan, 40.0)
 
-            // Mutually exclusive disambiguation: clear pinch expansion/contraction locks zoom; otherwise scroll
-            if abs(spanDelta) >= twoFingerPinchMinDelta && abs(spanDelta) > centroidDist * 1.35 {
-                session = .trackpadPinchZoom
+            let bothMoved = (len1 >= 4.0 && len2 >= 4.0)
+            let cosSim: CGFloat = bothMoved
+                ? (d1.x * d2.x + d1.y * d2.y) / max(1e-4, len1 * len2)
+                : 0.0
+
+            // Strict direction-vector + ratio disambiguation with single-latch lock until lift:
+            // - Opposing/diverging vectors + span change -> Local Viewport Screen Zoom (1x..4x) + live pan
+            // - Co-directional vectors -> Pure Two-Finger Scroll (never accidentally flips to zoom mid-scroll)
+            let isOpposingPinch = (bothMoved && cosSim < -0.15 && (spanRatio >= twoFingerPinchMinRatioDelta || abs(spanDelta) >= twoFingerPinchMinDelta))
+            let isAnchoredPinch = (!bothMoved && abs(spanDelta) >= twoFingerPinchMinDelta && abs(spanDelta) > centroidDist * 1.6)
+
+            if isOpposingPinch || isAnchoredPinch {
+                cancelTrackpadTimers()
+                session = .trackpadLocalZoom
                 lastPinchSpan = spanNow
-                pointer.resetPinchAccumulator()
-                keyboard.beginTrackpadPinchZoom()
+                lastZoomCentroid = centroidNow
                 HapticFeedback.trackpadMorph()
-            } else if centroidDist >= 5.0 {
+            } else if centroidDist >= 7.0 && bothMoved && cosSim > 0.30 {
+                cancelTrackpadTimers()
                 session = .trackpadScroll
                 scrollStartUptime = ProcessInfo.processInfo.systemUptime
                 lastScrollCentroid = centroidNow
@@ -642,7 +721,9 @@ public final class UnifiedLaptopDeckUIView: UIView {
         if active.count == 1, let st = active.first {
             let threshold: CGFloat = isDoubleTapDragCandidate ? 5.0 : lockedTrackpadMoveThreshold
             if st.distanceFromStart >= threshold {
+                cancelTrackpadTimers()
                 smoothedVelocity = .zero
+                primaryTrackpadTouchID = st.id
                 if isDoubleTapDragCandidate {
                     isDoubleTapDragCandidate = false
                     session = .trackpadTapHoldDrag
@@ -659,14 +740,32 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
     }
 
-    private func processTwoFingerPinchZoom() {
+    private func processTwoFingerLocalZoom() {
         let active = Array(surfaceTouches.values)
         guard active.count >= 2 else { return }
         let spanNow = distance(active[0].currentPoint, active[1].currentPoint)
-        let delta = spanNow - lastPinchSpan
+        let centroidNow = midpoint(active[0].currentPoint, active[1].currentPoint)
+
+        if lastPinchSpan > 12 {
+            let ratio = spanNow / max(lastPinchSpan, 12.0)
+            if abs(ratio - 1.0) > 0.002 {
+                let anchor = CGPoint(
+                    x: pointer.remotePosition.x / max(1, camera.desktopSize.width),
+                    y: pointer.remotePosition.y / max(1, camera.desktopSize.height)
+                )
+                camera.applyManualZoom(scaleMultiplier: ratio, anchorNormalized: anchor)
+            }
+        }
         lastPinchSpan = spanNow
-        if delta != 0 {
-            pointer.sendPinchZoom(spanDelta: delta)
+
+        let panDx = centroidNow.x - lastZoomCentroid.x
+        let panDy = centroidNow.y - lastZoomCentroid.y
+        lastZoomCentroid = centroidNow
+        if (panDx != 0 || panDy != 0), bounds.width > 1, bounds.height > 1 {
+            camera.applyManualPan(deltaNormalized: CGPoint(
+                x: panDx / bounds.width,
+                y: panDy / bounds.height
+            ))
         }
     }
 
@@ -715,8 +814,81 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
     }
 
+    private func scheduleTrackpadLongPressRightClick(for touchID: ObjectIdentifier) {
+        trackpadLongPressTask?.cancel()
+        trackpadLongPressTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(self?.trackpadLongPressRightClickMs ?? 360))
+            guard !Task.isCancelled, let self,
+                  self.session == .trackpadPendingTap,
+                  self.surfaceTouches.count == 1,
+                  self.pendingTrackpadMaxTouches == 1,
+                  !self.pointer.isLeftButtonHeld,
+                  !self.pointer.isRightButtonHeld,
+                  let st = self.surfaceTouches[touchID],
+                  st.distanceFromStart <= self.lockedTrackpadMoveThreshold * 2.5 else { return }
+            self.session = .trackpadRightClickCommitted
+            self.lastTrackpadSingleTapTime = 0
+            self.pointer.tapButton(.right)
+        }
+    }
+
+    private func beginGlideAssistPending(assistID: ObjectIdentifier, uptime: TimeInterval) {
+        assistHoldTask?.cancel()
+        assistClickTouchID = assistID
+        assistClickStartTime = uptime
+        session = .trackpadGlideAssistPending
+        if surfaceTouches.count == 2 {
+            let pts = surfaceTouches.values.map(\.currentPoint)
+            let mid = midpoint(pts[0], pts[1])
+            initialTwoFingerCentroid = mid
+            lastScrollCentroid = mid
+            initialPinchSpan = distance(pts[0], pts[1])
+            lastPinchSpan = initialPinchSpan
+        }
+        assistHoldTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(self?.trackpadAssistHoldDragMs ?? 150))
+            guard !Task.isCancelled, let self,
+                  self.session == .trackpadGlideAssistPending,
+                  let assist = self.assistClickTouchID.flatMap({ self.surfaceTouches[$0] }),
+                  assist.distanceFromStart <= self.trackpadAssistMaxTapMove else { return }
+            self.session = .trackpadGlideAssistDrag
+            if !self.pointer.isLeftButtonHeld {
+                self.pointer.pressButton(.left, haptic: .dragGrab)
+            }
+        }
+    }
+
+    private func evaluateGlideAssistPending(touches: Set<UITouch>) {
+        // Keep moving the cursor smoothly with the primary gliding finger while disambiguating the assist finger
+        processSingleFingerTrackpadMove(touches: touches)
+
+        guard let assistID = assistClickTouchID,
+              let assist = surfaceTouches[assistID] else { return }
+        if assist.distanceFromStart >= trackpadAssistMaxTapMove {
+            // Second finger is actively dragging alongside the first -> upgrade cleanly to two-finger scroll
+            assistHoldTask?.cancel()
+            assistHoldTask = nil
+            assistClickTouchID = nil
+            pointer.endTrackpadPan()
+            let active = Array(surfaceTouches.values)
+            if active.count >= 2 {
+                lastScrollCentroid = midpoint(active[0].currentPoint, active[1].currentPoint)
+            }
+            scrollStartUptime = ProcessInfo.processInfo.systemUptime
+            pointer.resetScrollAccumulator()
+            session = .trackpadScroll
+        }
+    }
+
     private func processSingleFingerTrackpadMove(touches: Set<UITouch>) {
-        guard let st = surfaceTouches.values.first else { return }
+        let st: SurfaceTouch?
+        if let primaryID = primaryTrackpadTouchID, let found = surfaceTouches[primaryID] {
+            st = found
+        } else {
+            st = surfaceTouches.values.first
+            primaryTrackpadTouchID = st?.id
+        }
+        guard let st else { return }
         let dx = st.currentPoint.x - st.lastPoint.x
         let dy = st.currentPoint.y - st.lastPoint.y
         guard dx != 0 || dy != 0 else { return }
@@ -808,9 +980,10 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 }
 
             case .trackpadPendingTap, .trackpadThreeFingerPending:
+                cancelTrackpadTimers()
                 if surfaceTouches.isEmpty {
                     let elapsed = now - pendingTrackpadStartTime
-                    if !cancelled && elapsed <= tapMaxDurationSec {
+                    if !cancelled && elapsed <= tapMaxDurationSec && !pointer.isLeftButtonHeld && !pointer.isRightButtonHeld {
                         if pendingTrackpadMaxTouches >= 3 {
                             pointer.tapButton(.middle)
                             lastTrackpadSingleTapTime = 0
@@ -826,14 +999,71 @@ public final class UnifiedLaptopDeckUIView: UIView {
                     }
                     isDoubleTapDragCandidate = false
                     pendingTrackpadMaxTouches = 0
+                    primaryTrackpadTouchID = nil
+                    session = .idle
+                }
+
+            case .trackpadRightClickCommitted:
+                cancelTrackpadTimers()
+                if surfaceTouches.isEmpty {
+                    isDoubleTapDragCandidate = false
+                    pendingTrackpadMaxTouches = 0
+                    primaryTrackpadTouchID = nil
                     session = .idle
                 }
 
             case .trackpadMove:
                 if surfaceTouches.isEmpty {
                     pointer.endTrackpadPan()
+                    primaryTrackpadTouchID = nil
                     session = .idle
                     finishTemporaryTrackpadGesture()
+                }
+
+            case .trackpadGlideAssistPending:
+                assistHoldTask?.cancel()
+                assistHoldTask = nil
+                if id == assistClickTouchID {
+                    let elapsed = now - assistClickStartTime
+                    assistClickTouchID = nil
+                    if !cancelled && elapsed <= trackpadAssistTapMaxDurationSec && st.distanceFromStart <= trackpadAssistMaxTapMove && !pointer.isLeftButtonHeld {
+                        pointer.tapButton(.left)
+                    }
+                    if surfaceTouches.isEmpty {
+                        pointer.endTrackpadPan()
+                        primaryTrackpadTouchID = nil
+                        session = .idle
+                        finishTemporaryTrackpadGesture()
+                    } else {
+                        session = .trackpadMove
+                    }
+                } else if surfaceTouches.isEmpty {
+                    assistClickTouchID = nil
+                    pointer.endTrackpadPan()
+                    primaryTrackpadTouchID = nil
+                    session = .idle
+                    finishTemporaryTrackpadGesture()
+                } else {
+                    // Primary finger lifted while assist finger remains -> promote remaining touch cleanly without stray click
+                    primaryTrackpadTouchID = surfaceTouches.keys.first
+                    assistClickTouchID = nil
+                    session = .trackpadMove
+                }
+
+            case .trackpadGlideAssistDrag:
+                if id == assistClickTouchID || surfaceTouches.isEmpty {
+                    pointer.releaseButton(.left)
+                    assistClickTouchID = nil
+                    if surfaceTouches.isEmpty {
+                        pointer.endTrackpadPan()
+                        primaryTrackpadTouchID = nil
+                        session = .idle
+                        finishTemporaryTrackpadGesture()
+                    } else {
+                        session = .trackpadMove
+                    }
+                } else if id == primaryTrackpadTouchID {
+                    primaryTrackpadTouchID = surfaceTouches.keys.first
                 }
 
             case .trackpadTapHoldDrag:
@@ -851,10 +1081,9 @@ public final class UnifiedLaptopDeckUIView: UIView {
                     finishTemporaryTrackpadGesture()
                 }
 
-            case .trackpadPinchZoom:
+            case .trackpadLocalZoom:
                 if surfaceTouches.isEmpty {
-                    keyboard.endTrackpadPinchZoom()
-                    pointer.resetPinchAccumulator()
+                    camera.snapToOverviewIfNearNormal()
                     session = .idle
                 }
 
@@ -927,13 +1156,62 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
     }
 
+    private func evaluateModifierForcePress(mod: ModifierTouch, touch: UITouch) {
+        guard !mod.forceTriggered else { return }
+        let loc = touch.location(in: self)
+        let moveDist = hypot(loc.x - mod.startPoint.x, loc.y - mod.startPoint.y)
+        guard moveDist <= 10.0 else { return }
+
+        let elapsed = touch.timestamp - mod.startTime
+        let hardwareForceHit = touch.maximumPossibleForce > 0
+            && (touch.force / touch.maximumPossibleForce) >= 0.65
+        let areaSurgeHit = elapsed >= 0.065
+            && elapsed <= 0.32
+            && touch.majorRadius > 0
+            && (touch.majorRadius / mod.baselineRadius) >= 1.24
+            && (touch.majorRadius - mod.baselineRadius) >= 4.0
+
+        guard hardwareForceHit || areaSurgeHit else { return }
+        mod.forceTriggered = true
+        mod.cancel()
+        keyboard.hardwareModifierForcePressTriggered(mod.cap)
+        syncModifierVisuals()
+        triggerModifierElasticVisualPulse()
+    }
+
+    private func triggerModifierElasticVisualPulse() {
+        guard presentation == .keyboard else { return }
+        UIView.animate(
+            withDuration: 0.08,
+            delay: 0,
+            options: [.curveEaseOut, .allowUserInteraction, .beginFromCurrentState]
+        ) {
+            self.keycapCanvasView.transform = CGAffineTransform(scaleX: 0.992, y: 0.992)
+        } completion: { _ in
+            UIView.animate(
+                withDuration: 0.14,
+                delay: 0,
+                usingSpringWithDamping: 0.62,
+                initialSpringVelocity: 0.8,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                if self.presentation == .keyboard {
+                    self.keycapCanvasView.transform = .identity
+                }
+            }
+        }
+    }
+
     private func scheduleModifierDetent(for touchID: ObjectIdentifier, cap: KeyCap) {
         guard let mod = modifierTouches[touchID] else { return }
         mod.detentTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(360))
-            guard !Task.isCancelled, let self, self.modifierTouches[touchID] != nil else { return }
+            guard !Task.isCancelled, let self,
+                  let activeMod = self.modifierTouches[touchID],
+                  !activeMod.forceTriggered else { return }
             self.keyboard.hardwareModifierLockDetentReached(cap)
             self.syncModifierVisuals()
+            self.triggerModifierElasticVisualPulse()
         }
     }
 
@@ -972,16 +1250,21 @@ public final class UnifiedLaptopDeckUIView: UIView {
     }
 
     private func resetEverything() {
-        if session == .trackpadMove {
+        cancelTrackpadTimers()
+        if session == .trackpadMove || session == .trackpadGlideAssistPending {
+            pointer.endTrackpadPan()
+        } else if session == .trackpadGlideAssistDrag {
+            pointer.releaseButton(.left)
             pointer.endTrackpadPan()
         } else if session == .trackpadTapHoldDrag {
             pointer.endTapHoldDrag()
-        } else if session == .trackpadPinchZoom {
-            keyboard.endTrackpadPinchZoom()
-            pointer.resetPinchAccumulator()
+        } else if session == .trackpadLocalZoom {
+            camera.snapToOverviewIfNearNormal()
         } else if session == .trackpadThreeFingerWindowSwitch {
             keyboard.endTrackpadWindowSwitch()
         }
+        primaryTrackpadTouchID = nil
+        assistClickTouchID = nil
         pointer.resetScrollAccumulator()
         resetTypingTouchesOnly()
         trackpadPlateView.updateTouchPoints([], mode: .normal)
@@ -999,7 +1282,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
         let localPoints = surfaceTouches.values.map { convert($0.currentPoint, to: trackpadPlateView) }
         let haloMode: TrackpadPlateView.HaloMode = switch session {
         case .trackpadScroll: .scroll
-        case .trackpadPinchZoom: .pinchZoom
+        case .trackpadLocalZoom: .pinchZoom
         case .trackpadThreeFingerPending, .trackpadThreeFingerWindowSwitch, .trackpadThreeFingerCommitted: .threeFinger
         default: .normal
         }
@@ -1042,20 +1325,24 @@ private final class TrackpadPlateView: UIView {
     private var haloMode: HaloMode = .normal
     private var isDragHighlighted: Bool = false
     private var showGestureHint: Bool = false
-
-    private let plateColor = UIColor(red: 0.090, green: 0.098, blue: 0.120, alpha: 1.0)
-    private let borderIdleColor = UIColor.white.withAlphaComponent(0.13)
-    private let borderDragColor = UIColor.systemBlue.withAlphaComponent(0.75)
+    private var theme: DeckTheme = DeckTheme.preset(for: .modernDark)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
+        clipsToBounds = false
         backgroundColor = .clear
         contentMode = .redraw
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    func applyTheme(_ next: DeckTheme) {
+        guard theme.id != next.id else { return }
+        theme = next
+        setNeedsDisplay()
+    }
 
     func setDragHighlighted(_ highlighted: Bool) {
         guard isDragHighlighted != highlighted else { return }
@@ -1082,25 +1369,28 @@ private final class TrackpadPlateView: UIView {
         let path = UIBezierPath(roundedRect: insetRect, cornerRadius: 14)
 
         // Matte precision glass trackpad body
-        plateColor.setFill()
+        theme.trackpadPlateFill.uiColor.setFill()
         path.fill()
 
         // Crisp anodized rim
-        (isDragHighlighted ? borderDragColor : borderIdleColor).setStroke()
+        (isDragHighlighted ? theme.trackpadBorderDrag.uiColor : theme.trackpadBorderIdle.uiColor).setStroke()
         path.lineWidth = isDragHighlighted ? 1.8 : 1.0
         path.stroke()
 
         // Subtle center tactile reference dot
         let dotRect = CGRect(x: bounds.midX - 2.5, y: bounds.midY - 2.5, width: 5, height: 5)
-        UIColor.white.withAlphaComponent(0.16).setFill()
+        theme.trackpadCenterDot.uiColor.setFill()
         UIBezierPath(ovalIn: dotRect).fill()
 
         // Unobtrusive bottom gesture cue in pure trackpad mode when idle
         if showGestureHint && touchPoints.isEmpty && bounds.height >= 120 {
-            let hint = "单指左键 · 双指右键/滚动/缩放 · 三指中键/切窗/桌面" as NSString
+            let hint = L10n.t(
+                zh: "轻点左键 · 长按右键 · 边滑边点 · 双指滚动/本地缩放 · 三指切窗",
+                en: "Tap Left · Hold Right · Slide+Click · 2F Scroll/Zoom · 3F Switch"
+            ) as NSString
             let attrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 10.5, weight: .medium),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.24)
+                .foregroundColor: theme.trackpadHintText.uiColor
             ]
             let size = hint.size(withAttributes: attrs)
             hint.draw(
@@ -1147,6 +1437,8 @@ private final class KeycapCanvasView: UIView {
     }
 
     private var currentOS: RemoteKeyboardOS = .windows
+    private var densityMode: KeyboardDensityMode = .full65
+    private var compactLayer: CompactKeyboardLayer = .alpha
     private var rows: [KeyboardRow] = []
     private var slots: [KeySlot] = []
     private var pressedKeyIDs: Set<String> = []
@@ -1165,21 +1457,29 @@ private final class KeycapCanvasView: UIView {
     private let edgeInsetH: CGFloat = 4.0
     private let edgeInsetV: CGFloat = 2.0
 
-    // Dark anodized laptop keycap palette + color-coded cyan Fn family
-    private let charIdleColor = UIColor(red: 0.145, green: 0.153, blue: 0.175, alpha: 1.0)
-    private let specialIdleColor = UIColor(red: 0.110, green: 0.118, blue: 0.138, alpha: 1.0)
-    private let pressedColor = UIColor(red: 0.255, green: 0.275, blue: 0.330, alpha: 1.0)
-    private let latchedColor = UIColor(red: 0.04, green: 0.52, blue: 1.0, alpha: 0.86)
-    private let holdingColor = UIColor(red: 0.05, green: 0.56, blue: 1.0, alpha: 1.0)
-    private let fnLatchedColor = UIColor(red: 0.12, green: 0.66, blue: 0.84, alpha: 0.88)
-    private let fnHoldingColor = UIColor(red: 0.14, green: 0.72, blue: 0.90, alpha: 1.0)
-    private let holdingBorderColor = UIColor.white.withAlphaComponent(0.92)
-    private let bevelTopColor = UIColor.white.withAlphaComponent(0.11)
-    private let borderColor = UIColor.white.withAlphaComponent(0.07)
+    private var theme: DeckTheme = DeckTheme.preset(for: .modernDark)
+
+    private var charIdleColor: UIColor { theme.charKeyFill.uiColor }
+    private var specialIdleColor: UIColor { theme.specialKeyFill.uiColor }
+    private var pressedColor: UIColor { theme.pressedKeyFill.uiColor }
+    private var latchedColor: UIColor { theme.keyLatchedFill.uiColor }
+    private var holdingColor: UIColor { theme.keyHoldingFill.uiColor }
+    private var fnLatchedColor: UIColor { theme.keyFnLatchedFill.uiColor }
+    private var fnHoldingColor: UIColor { theme.keyFnHoldingFill.uiColor }
+    private var holdingBorderColor: UIColor { theme.keyHoldingBorder.uiColor }
+    private var bevelTopColor: UIColor { theme.keyBevelHighlight.uiColor }
+    private var borderColor: UIColor { theme.keyBorder.uiColor }
+
+    func applyTheme(_ next: DeckTheme) {
+        guard theme.id != next.id else { return }
+        theme = next
+        setNeedsDisplay()
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
+        clipsToBounds = false
         backgroundColor = .clear
         contentMode = .redraw
     }
@@ -1189,12 +1489,16 @@ private final class KeycapCanvasView: UIView {
 
     func configure(
         osKind: RemoteKeyboardOS,
+        densityMode: KeyboardDensityMode,
+        compactLayer: CompactKeyboardLayer,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
         capsLockOn: Bool
     ) {
         self.currentOS = osKind
+        self.densityMode = densityMode
+        self.compactLayer = compactLayer
         self.rows = rows
         self.modifierPhases = modifierPhases
         self.fnPhase = fnPhase
@@ -1205,6 +1509,8 @@ private final class KeycapCanvasView: UIView {
 
     func sync(
         osKind: RemoteKeyboardOS,
+        densityMode: KeyboardDensityMode,
+        compactLayer: CompactKeyboardLayer,
         rows: [KeyboardRow],
         modifierPhases: [String: HardwareModifierPhase],
         fnPhase: HardwareModifierPhase,
@@ -1213,8 +1519,10 @@ private final class KeycapCanvasView: UIView {
         var layoutChanged = false
         var needsRedraw = false
 
-        if osKind != currentOS {
+        if osKind != currentOS || densityMode != self.densityMode || compactLayer != self.compactLayer {
             currentOS = osKind
+            self.densityMode = densityMode
+            self.compactLayer = compactLayer
             self.rows = rows
             layoutChanged = true
             needsRedraw = true
@@ -1291,33 +1599,43 @@ private final class KeycapCanvasView: UIView {
         slots.removeAll(keepingCapacity: true)
         guard bounds.width > 20, bounds.height > 20, !rows.isEmpty else { return }
 
-        let usableW = bounds.width - edgeInsetH * 2
-        let totalRowGap = rowGap * CGFloat(max(0, rows.count - 1))
-        let usableH = max(1, bounds.height - edgeInsetV * 2 - totalRowGap)
+        let activeKeyGap: CGFloat = (densityMode == .compactPhone) ? 6.0 : keyGap
+        let activeRowGap: CGFloat = (densityMode == .compactPhone) ? 11.0 : rowGap
+        let activeInsetH: CGFloat = (densityMode == .compactPhone) ? 4.0 : edgeInsetH
+        let activeInsetV: CGFloat = (densityMode == .compactPhone) ? 5.0 : edgeInsetV
+
+        let usableW = bounds.width - activeInsetH * 2
+        let totalRowGap = activeRowGap * CGFloat(max(0, rows.count - 1))
+        let usableH = max(1, bounds.height - activeInsetV * 2 - totalRowGap)
         let totalHeightWeight = rows.reduce(CGFloat(0)) { $0 + $1.heightWeight }
 
-        var y = edgeInsetV
+        var y = activeInsetV
         for row in rows {
             let rowH = usableH * (row.heightWeight / max(0.01, totalHeightWeight))
-            let totalWidthWeight = row.items.reduce(CGFloat(0)) { $0 + $1.widthWeight }
-            let totalItemGap = keyGap * CGFloat(max(0, row.items.count - 1))
+            let itemsWeight = row.items.reduce(CGFloat(0)) { $0 + $1.widthWeight }
+            let totalWeight = max(0.01, itemsWeight + row.leadingInsetWeight + row.trailingInsetWeight)
+            let totalItemGap = activeKeyGap * CGFloat(max(0, row.items.count - 1))
             let availW = max(1, usableW - totalItemGap)
 
-            var x = edgeInsetH
+            var x = activeInsetH + availW * (row.leadingInsetWeight / totalWeight)
             for cap in row.items {
-                let itemW = availW * (cap.widthWeight / max(0.01, totalWidthWeight))
+                let itemW = availW * (cap.widthWeight / totalWeight)
                 slots.append(KeySlot(
                     cap: cap,
                     frame: CGRect(x: x, y: y, width: itemW, height: rowH)
                 ))
-                x += itemW + keyGap
+                x += itemW + activeKeyGap
             }
-            y += rowH + rowGap
+            y += rowH + activeRowGap
         }
     }
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        if densityMode == .compactPhone {
+            drawCompactNativeIOSKeyboard(in: ctx)
+            return
+        }
         let shiftOn = isShiftActive
 
         for slot in slots {
@@ -1329,7 +1647,7 @@ private final class KeycapCanvasView: UIView {
                 : .off
             let isCharKey = cap.role == .character
 
-            let path = UIBezierPath(roundedRect: frame, cornerRadius: 7.0)
+            let path = UIBezierPath(roundedRect: frame, cornerRadius: theme.keyCornerRadius)
 
             let fill: UIColor
             if cap.role == .fnToggle {
@@ -1352,6 +1670,12 @@ private final class KeycapCanvasView: UIView {
                 fill = isCharKey ? charIdleColor : specialIdleColor
             }
 
+            if theme.usesMechanical3DBevel && !isPressed {
+                let dropRect = frame.offsetBy(dx: 0.6, dy: 1.4)
+                UIColor.black.withAlphaComponent(0.28).setFill()
+                UIBezierPath(roundedRect: dropRect, cornerRadius: theme.keyCornerRadius).fill()
+            }
+
             ctx.saveGState()
             fill.setFill()
             path.fill()
@@ -1360,7 +1684,12 @@ private final class KeycapCanvasView: UIView {
                 ctx.addPath(path.cgPath)
                 ctx.clip()
                 bevelTopColor.setFill()
-                ctx.fill(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: 0.75))
+                ctx.fill(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: theme.usesMechanical3DBevel ? 1.5 : 0.75))
+                if theme.usesMechanical3DBevel {
+                    ctx.fill(CGRect(x: frame.minX, y: frame.minY, width: 1.2, height: frame.height))
+                    UIColor.black.withAlphaComponent(0.18).setFill()
+                    ctx.fill(CGRect(x: frame.minX, y: frame.maxY - 1.5, width: frame.width, height: 1.5))
+                }
             }
             ctx.restoreGState()
 
@@ -1398,35 +1727,183 @@ private final class KeycapCanvasView: UIView {
 
             drawLegend(for: slot, isHighlighted: isPressed || modPhase.isActive, shiftActive: shiftOn)
         }
+
+        // Signature classic ThinkPad red TrackPoint accent nestled at the G / H / B junction
+        if theme.showsTrackPointNub,
+           let gSlot = slots.first(where: { $0.cap.id == "char-g" }),
+           let hSlot = slots.first(where: { $0.cap.id == "char-h" })
+        {
+            let nubX = (gSlot.frame.maxX + hSlot.frame.minX) * 0.5
+            let nubY = gSlot.frame.maxY + rowGap * 0.35
+            let r: CGFloat = 5.2
+            let nubRect = CGRect(x: nubX - r, y: nubY - r, width: r * 2, height: r * 2)
+            ctx.saveGState()
+            UIColor.black.withAlphaComponent(0.55).setFill()
+            UIBezierPath(ovalIn: nubRect.insetBy(dx: -1.2, dy: -1.2)).fill()
+            UIColor(red: 0.89, green: 0.14, blue: 0.10, alpha: 1.0).setFill()
+            UIBezierPath(ovalIn: nubRect).fill()
+            UIColor.white.withAlphaComponent(0.28).setFill()
+            UIBezierPath(ovalIn: CGRect(x: nubX - 2.0, y: nubY - 2.2, width: 2.4, height: 2.4)).fill()
+            ctx.restoreGState()
+        }
+    }
+
+    // MARK: - 1:1 Native iOS iPhone Dark Keyboard Visual Replica
+
+    private func drawCompactNativeIOSKeyboard(in ctx: CGContext) {
+        let shiftOn = isShiftActive
+        let iosCharFill = UIColor(red: 0.325, green: 0.325, blue: 0.337, alpha: 1.0)
+        let iosFuncFill = UIColor(red: 0.195, green: 0.195, blue: 0.205, alpha: 1.0)
+        let iosPressedFill = UIColor(red: 0.455, green: 0.455, blue: 0.470, alpha: 1.0)
+        let iosShiftActiveFill = UIColor.white
+        let iosShadowColor = UIColor.black.withAlphaComponent(0.45)
+
+        var popups: [(slot: KeySlot, text: String)] = []
+
+        for slot in slots {
+            let cap = slot.cap
+            let frame = slot.frame
+            let isPressed = pressedKeyIDs.contains(cap.id)
+            let modPhase: HardwareModifierPhase = cap.isModifierOrFn ? (modifierPhases[cap.id] ?? .off) : .off
+            let isShiftKey = cap.id.localizedCaseInsensitiveContains("shift")
+            let isCharKey = (cap.role == .character)
+
+            // Authentic 1pt bottom keycap shadow
+            let shadowRect = frame.offsetBy(dx: 0, dy: 1.0)
+            iosShadowColor.setFill()
+            UIBezierPath(roundedRect: shadowRect, cornerRadius: 5.0).fill()
+
+            let keyPath = UIBezierPath(roundedRect: frame, cornerRadius: 5.0)
+            let fill: UIColor
+            if isShiftKey && modPhase.isActive {
+                fill = iosShiftActiveFill
+            } else if modPhase == .holding || modPhase == .locked {
+                fill = holdingColor
+            } else if modPhase == .latched {
+                fill = latchedColor
+            } else if isPressed {
+                fill = iosPressedFill
+            } else if isCharKey {
+                fill = iosCharFill
+            } else {
+                fill = iosFuncFill
+            }
+            fill.setFill()
+            keyPath.fill()
+
+            if modPhase == .locked {
+                let lockConfig = UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold)
+                let lockTint = isShiftKey ? UIColor.black : UIColor.white
+                if let lockImg = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)?
+                    .withTintColor(lockTint, renderingMode: .alwaysOriginal)
+                {
+                    let sz = lockImg.size
+                    lockImg.draw(in: CGRect(x: frame.maxX - sz.width - 3.5, y: frame.minY + 3.0, width: sz.width, height: sz.height))
+                }
+            }
+
+            let legendColor: UIColor = (isShiftKey && modPhase.isActive) ? .black : .white
+            if let sym = cap.symbolName {
+                let activeSym = (isShiftKey && modPhase.isActive) ? "shift.fill" : sym
+                let config = UIImage.SymbolConfiguration(pointSize: 17.5, weight: .regular)
+                if let img = UIImage(systemName: activeSym, withConfiguration: config)?
+                    .withTintColor(legendColor, renderingMode: .alwaysOriginal)
+                {
+                    let sz = img.size
+                    img.draw(in: CGRect(
+                        x: frame.midX - sz.width * 0.5,
+                        y: frame.midY - sz.height * 0.5,
+                        width: sz.width,
+                        height: sz.height
+                    ))
+                }
+            } else if cap.isSingleASCIILetter {
+                let uppercase = (shiftOn != capsLockOn)
+                let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
+                drawCenteredText(display, in: frame, font: .systemFont(ofSize: 22.0, weight: .regular), color: legendColor)
+                if isPressed {
+                    popups.append((slot, display))
+                }
+            } else if cap.id == "k-ios-space" {
+                drawCenteredText(
+                    L10n.t(zh: "空格", en: "space", ja: "スペース", ko: "스페이스"),
+                    in: frame,
+                    font: .systemFont(ofSize: 15.0, weight: .regular),
+                    color: UIColor.white.withAlphaComponent(0.92)
+                )
+            } else if cap.id == "k-ios-return" {
+                drawCenteredText(
+                    L10n.t(zh: "换行", en: "return", ja: "改行", ko: "줄바꿈"),
+                    in: frame,
+                    font: .systemFont(ofSize: 15.0, weight: .regular),
+                    color: UIColor.white.withAlphaComponent(0.92)
+                )
+            } else {
+                let fontSize: CGFloat = isCharKey ? 21.0 : 15.0
+                drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: fontSize, weight: .regular), color: legendColor)
+                if isPressed && isCharKey && cap.id != "k-ios-space" {
+                    popups.append((slot, cap.label))
+                }
+            }
+        }
+
+        // Authentic iOS floating keycap preview bubble above pressed keys
+        for popup in popups {
+            let f = popup.slot.frame
+            let bubbleW = max(f.width + 14, 44)
+            let bubbleH = max(f.height + 10, 48)
+            let bubbleRect = CGRect(
+                x: max(2, min(bounds.width - bubbleW - 2, f.midX - bubbleW * 0.5)),
+                y: f.minY - bubbleH - 4,
+                width: bubbleW,
+                height: bubbleH
+            )
+            ctx.saveGState()
+            ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 8, color: UIColor.black.withAlphaComponent(0.45).cgColor)
+            UIColor(red: 0.42, green: 0.42, blue: 0.44, alpha: 1.0).setFill()
+            UIBezierPath(roundedRect: bubbleRect, cornerRadius: 8.0).fill()
+            ctx.restoreGState()
+
+            drawCenteredText(popup.text, in: bubbleRect, font: .systemFont(ofSize: 30.0, weight: .regular), color: .white)
+        }
+    }
+
+    private func legendFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
+        if theme.usesMonospacedRetroFont {
+            return .monospacedSystemFont(ofSize: size, weight: weight)
+        }
+        return .systemFont(ofSize: size, weight: weight)
     }
 
     private func drawLegend(for slot: KeySlot, isHighlighted: Bool, shiftActive: Bool) {
         let cap = slot.cap
         let frame = slot.frame
-        let primaryColor = isHighlighted ? UIColor.white : UIColor.white.withAlphaComponent(0.92)
-        let shiftSubColor = UIColor.white.withAlphaComponent(isHighlighted ? 0.85 : 0.42)
-        // Color-coded muted cyan-gray linking every Fn sub-legend directly to the cyan Fn key
-        let fnSubColor = UIColor.systemCyan.withAlphaComponent(isHighlighted ? 0.82 : 0.50)
+        let primaryColor = isHighlighted ? theme.keyActiveText.uiColor : theme.keyPrimaryText.uiColor
+        let shiftSubColor = isHighlighted
+            ? theme.keyActiveText.uiColor.withAlphaComponent(0.85)
+            : theme.keyShiftSubText.uiColor
+        let fnAccentColor = theme.keyFnAccent.uiColor
+        let fnSubColor = fnAccentColor.withAlphaComponent(isHighlighted ? 0.85 : 0.58)
 
-        // 1. Active Fn layer: highlight every Fn-mapped key centered in crisp cyan
+        // 1. Active Fn layer: highlight every Fn-mapped key centered in crisp Fn accent
         if fnPhase.isActive, let fnLabel = cap.fnLabel {
             drawCenteredText(
                 fnLabel,
                 in: frame,
-                font: .systemFont(ofSize: 12.5, weight: .semibold),
-                color: UIColor.systemCyan
+                font: legendFont(size: 12.5, weight: .semibold),
+                color: fnAccentColor
             )
             return
         }
 
-        // 2. Fn key itself uses matching cyan legend when idle, crisp white when active
+        // 2. Fn key itself uses matching Fn accent when idle, crisp active text when active
         if cap.role == .fnToggle {
-            let color = fnPhase.isActive ? UIColor.white : UIColor.systemCyan.withAlphaComponent(0.88)
-            drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: 12.5, weight: .semibold), color: color)
+            let color = fnPhase.isActive ? theme.keyActiveText.uiColor : fnAccentColor
+            drawCenteredText(cap.label, in: frame, font: legendFont(size: 12.5, weight: .semibold), color: color)
             return
         }
 
-        // 3. Symbol/icon keys (arrows with bottom-right cyan-gray Fn legend, Tab, Backspace, Return, Shift, Win)
+        // 3. Symbol/icon keys (arrows with bottom-right Fn legend, Tab, Backspace, Return, Shift, Win)
         if let sym = cap.symbolName {
             let hasFnSub = (cap.fnLabel != nil)
             if let fnLabel = cap.fnLabel {
@@ -1448,11 +1925,11 @@ private final class KeycapCanvasView: UIView {
             }
         }
 
-        // 4. Dual-character keys (diagonal layout: Shift top-left gray, main center white, Fn bottom-right cyan-gray)
+        // 4. Dual-character keys (diagonal layout: Shift top-left, main center, Fn bottom-right)
         if let shiftLabel = cap.shiftLabel {
             if shiftActive {
-                let dimBaseColor = UIColor.white.withAlphaComponent(0.28)
-                let baseFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+                let dimBaseColor = theme.keyShiftSubText.uiColor.withAlphaComponent(0.45)
+                let baseFont = legendFont(size: 9.5, weight: .medium)
                 let baseAttrs: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: dimBaseColor]
                 let baseNS = cap.label as NSString
                 baseNS.draw(
@@ -1463,11 +1940,11 @@ private final class KeycapCanvasView: UIView {
                 drawCenteredText(
                     shiftLabel,
                     in: frame.offsetBy(dx: 0, dy: 2.0),
-                    font: .systemFont(ofSize: 16.5, weight: .semibold),
-                    color: UIColor.white
+                    font: legendFont(size: 16.5, weight: .semibold),
+                    color: primaryColor
                 )
             } else {
-                let shiftFont = UIFont.systemFont(ofSize: 9.5, weight: .medium)
+                let shiftFont = legendFont(size: 9.5, weight: .medium)
                 let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: shiftSubColor]
                 let shiftNS = shiftLabel as NSString
                 shiftNS.draw(
@@ -1483,7 +1960,7 @@ private final class KeycapCanvasView: UIView {
                 drawCenteredText(
                     cap.label,
                     in: frame.offsetBy(dx: 0, dy: mainYOffset),
-                    font: .systemFont(ofSize: 15.5, weight: .medium),
+                    font: legendFont(size: 15.5, weight: .medium),
                     color: primaryColor
                 )
             }
@@ -1494,9 +1971,8 @@ private final class KeycapCanvasView: UIView {
         if cap.isSingleASCIILetter {
             let uppercase = (shiftActive != capsLockOn)
             let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
-            let font = UIFont.systemFont(ofSize: uppercase ? 16.5 : 16.0, weight: uppercase ? .semibold : .medium)
-            let color = (uppercase || isHighlighted) ? UIColor.white : UIColor.white.withAlphaComponent(0.90)
-            drawCenteredText(display, in: frame, font: font, color: color)
+            let font = legendFont(size: uppercase ? 16.5 : 16.0, weight: uppercase ? .semibold : .medium)
+            drawCenteredText(display, in: frame, font: font, color: primaryColor)
             return
         }
 
@@ -1507,7 +1983,7 @@ private final class KeycapCanvasView: UIView {
             drawCenteredText(
                 cap.label,
                 in: frame.offsetBy(dx: 0, dy: -3.5),
-                font: .systemFont(ofSize: 12.0, weight: .semibold),
+                font: legendFont(size: 12.0, weight: .semibold),
                 color: primaryColor
             )
             return
@@ -1515,7 +1991,7 @@ private final class KeycapCanvasView: UIView {
 
         let fontSize: CGFloat = (cap.role == .character) ? 16.0 : 12.0
         let weight: UIFont.Weight = (cap.role == .character) ? .medium : .semibold
-        drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: fontSize, weight: weight), color: primaryColor)
+        drawCenteredText(cap.label, in: frame, font: legendFont(size: fontSize, weight: weight), color: primaryColor)
     }
 
     private func drawBottomRightSubText(_ text: String, in frame: CGRect, fontSize: CGFloat, color: UIColor) {

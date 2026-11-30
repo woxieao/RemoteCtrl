@@ -37,3 +37,9 @@
 - `RemoteSessionView` 必须跨折叠/展开保持单一持久 `MTKView`，严禁在分支条件中销毁重建渲染视图。
 - 屏幕自适应分辨率统一采用 **Desired-vs-Actual 收敛器（`DisplayViewportReconciler`）**：无论旋转、折叠、内外屏切换还是展开/收起底栏，只向收敛器上报 `MTKView` 实测尺寸、服务器实际分辨率与 `DISP` 通道就绪事件（`.dynamicDisplayReady`），由单一幂等 `reconcile()` 完成防抖、节流与必达对齐；同时 `FreeRDPClientBridge` 层暂存早到 Resize 作为双保险。所有远端宽高按 4 像素对齐，`[MS-RDPEDISP]` `SendMonitorLayout` 固定传 `PhysicalWidth/Height = 0` 与 `Orientation = ORIENTATION_LANDSCAPE`（0° 旋转）。
 - 本机通过 USB 连接测试机时，直接使用 `pymobiledevice3` 拉取 App 沙盒 `Library/Caches/duordp-session.log` 做实证排查。
+
+## 开发、云编译与真机安装流程
+
+- 完整出包、验包、Sideloadly USB 装机与真机日志排查命令详见 `docs/dev-workflow.md`。
+- **推送与云编译纪律**：开发完成后先与用户对齐确认，再执行推送触发远程云编译（用户明确授权「可以直接推送」时除外）。
+- **双仓同步**：推送 `github master` 触发 GitHub Actions（Xcode 27.1）云编译前先 `git pull --rebase github master`，推送同时顺手同步 `git push origin master` 备份至阿里云 Codeup；云编译绿灯后 `git pull --ff-only github master` 拉回 bot 提交并下载校验最新 `dist/DuoRDP-unsigned.ipa`。

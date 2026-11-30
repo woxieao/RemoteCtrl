@@ -14,7 +14,11 @@ public final class KeyboardController {
     public private(set) var activeOS: RemoteKeyboardOS
     public private(set) var layout: BaseKeyboardLayout
     public var activeLayer: KeyboardLayer = .primary
+    public private(set) var densityMode: KeyboardDensityMode
+    public private(set) var compactLayer: CompactKeyboardLayer = .alpha
     public private(set) var modifierStates: [RemoteKeyDescriptor: ModifierLatchState] = [:]
+
+    private static let densityStorageKey = "decktop.keyboard.densityMode"
 
     /// Hardware laptop keyboard runtime state (keyed by KeyCap.id for per-key visual state).
     public private(set) var hardwareModifierPhases: [String: HardwareModifierPhase] = [:]
@@ -42,6 +46,34 @@ public final class KeyboardController {
     public init(os: RemoteKeyboardOS) {
         self.activeOS = os
         self.layout = KeyboardLayoutFactory.make(for: os)
+        if let saved = UserDefaults.standard.string(forKey: Self.densityStorageKey),
+           let parsed = KeyboardDensityMode(rawValue: saved) {
+            self.densityMode = parsed
+        } else {
+            self.densityMode = .full65
+        }
+    }
+
+    public func currentRows() -> [KeyboardRow] {
+        switch densityMode {
+        case .full65:
+            return layout.makeRows()
+        case .compactPhone:
+            return layout.makeCompactPhoneRows(layer: compactLayer)
+        }
+    }
+
+    public func setDensityMode(_ mode: KeyboardDensityMode) {
+        guard densityMode != mode else { return }
+        releaseAllKeys()
+        densityMode = mode
+        compactLayer = .alpha
+        UserDefaults.standard.set(mode.rawValue, forKey: Self.densityStorageKey)
+        HapticFeedback.modeSwitch()
+    }
+
+    public func toggleDensityMode() {
+        setDensityMode(densityMode == .full65 ? .compactPhone : .full65)
     }
 
     public var isFnActive: Bool {
@@ -103,6 +135,19 @@ public final class KeyboardController {
             wasLatchedBeforeTouch: wasLatched,
             wasLockedBeforeTouch: wasLocked
         )
+    }
+
+    /// Called by the keyboard surface when firm press (contact area surge / force) accelerates modifier into immediate hold.
+    public func hardwareModifierForcePressTriggered(_ cap: KeyCap) {
+        guard var touch = activeModifierTouches[cap.id],
+              !touch.promotedToHold,
+              !touch.promotedToLock,
+              !touch.wasLockedBeforeTouch else { return }
+        touch.promotedToHold = true
+        activeModifierTouches[cap.id] = touch
+
+        HapticFeedback.modifierForcePress()
+        engageContinuousHold(for: cap)
     }
 
     /// Called by the keyboard canvas after finger holds a modifier still for 360ms without pressing another key -> Lock!
@@ -224,6 +269,58 @@ public final class KeyboardController {
         promoteAllPendingModifierTouchesToHold()
     }
 
+    /// True while an interactive Alt+Tab / Cmd+Tab window switcher is currently held open.
+    public var isWindowSwitcherActive: Bool {
+        gestureHeldModifier != nil
+    }
+
+    /// True while Ctrl or Shift is actively touched, latched, or locked on the hardware deck for direct upper-screen clicking.
+    public var hasActivePointerModifier: Bool {
+        let isCtrlOrShift: (String) -> Bool = { id in
+            let lower = id.lowercased()
+            return lower.contains("ctrl") || lower.contains("shift")
+        }
+        return activeModifierTouches.keys.contains(where: isCtrlOrShift)
+            || latchedModifiers.keys.contains(where: isCtrlOrShift)
+            || lockedModifiers.keys.contains(where: isCtrlOrShift)
+    }
+
+    /// Fires a single-shot Alt+Tab (or Cmd+Tab on macOS) to instantly toggle to the previous window.
+    public func triggerQuickWindowSwitch() {
+        guard case let .graphical(graph) = engine else { return }
+        endGestureHeldModifier()
+        let mod: RemoteKeyDescriptor = (activeOS == .macOS)
+            ? RemoteKeyboardPresets.leftCmd
+            : RemoteKeyboardPresets.leftAlt
+        graph.sendKey(mod, isDown: true)
+        graph.sendKey(RemoteKeyboardPresets.tab, isDown: true)
+        graph.sendKey(RemoteKeyboardPresets.tab, isDown: false)
+        graph.sendKey(mod, isDown: false)
+    }
+
+    /// Sends wire-down for any one-shot latched Ctrl/Shift around a direct upper-screen click, then clears the one-shot latch.
+    public func performWithPointerModifiers(_ clickAction: () -> Void) {
+        promoteAllPendingModifierTouchesToHold()
+        guard case let .graphical(graph) = engine else {
+            clickAction()
+            return
+        }
+        var transientLatched: [(id: String, desc: RemoteKeyDescriptor)] = []
+        for (id, desc) in latchedModifiers {
+            let lower = id.lowercased()
+            if (lower.contains("ctrl") || lower.contains("shift")) && heldWireModifiers[id] == nil {
+                graph.sendKey(desc, isDown: true)
+                transientLatched.append((id, desc))
+            }
+        }
+        clickAction()
+        for item in transientLatched {
+            graph.sendKey(item.desc, isDown: false)
+            latchedModifiers.removeValue(forKey: item.id)
+            hardwareModifierPhases.removeValue(forKey: item.id)
+        }
+    }
+
     // MARK: - Laptop Precision Trackpad Multi-Finger Gestures
 
     /// Three-finger horizontal swipe begins an interactive Alt+Tab (Windows/Linux) or Cmd+Tab (macOS) switcher.
@@ -285,21 +382,6 @@ public final class KeyboardController {
         }
     }
 
-    /// Two-finger pinch zoom -> holds Ctrl (or Cmd on macOS? No, browsers/IDEs on Windows/Linux use Ctrl+Wheel; macOS RDP/VNC browsers also zoom via Ctrl+Wheel or Cmd+/-).
-    public func beginTrackpadPinchZoom() {
-        guard case let .graphical(graph) = engine else { return }
-        endGestureHeldModifier()
-        let mod = RemoteKeyboardPresets.leftCtrl
-        if !heldWireModifiers.values.contains(mod) {
-            graph.sendKey(mod, isDown: true)
-        }
-        gestureHeldModifier = mod
-    }
-
-    public func endTrackpadPinchZoom() {
-        endGestureHeldModifier()
-    }
-
     private func endGestureHeldModifier() {
         guard let mod = gestureHeldModifier else { return }
         gestureHeldModifier = nil
@@ -328,6 +410,16 @@ public final class KeyboardController {
     // MARK: - Hardware Keyboard Non-Modifier Keys (Real Scancodes)
 
     public func physicalKeyDown(_ keyCap: KeyCap) {
+        if keyCap.role == .layerSwitch {
+            HapticFeedback.keyTap()
+            switch keyCap.id {
+            case "k-layer-123": compactLayer = .numeric
+            case "k-layer-sym": compactLayer = .symbols
+            default: compactLayer = .alpha
+            }
+            return
+        }
+
         if keyCap.role == .capsLock {
             HapticFeedback.modifierTap()
             capsLockIndicator.toggle()
@@ -341,7 +433,10 @@ public final class KeyboardController {
         guard let desc = resolvedPhysicalDescriptor(for: keyCap) else { return }
 
         // Snapshot & consume all one-shot latched modifiers (locked & held modifiers stay active)
-        let consumedLatched = Array(latchedModifiers.values)
+        var consumedLatched = Array(latchedModifiers.values)
+        if keyCap.requiresShift && !consumedLatched.contains(RemoteKeyboardPresets.leftShift) {
+            consumedLatched.append(RemoteKeyboardPresets.leftShift)
+        }
         if !latchedModifiers.isEmpty {
             for id in latchedModifiers.keys {
                 hardwareModifierPhases.removeValue(forKey: id)
@@ -418,6 +513,10 @@ public final class KeyboardController {
             || modifiers.contains(RemoteKeyboardPresets.rightShift)
 
         if keyCap.role == .character, !fnActive, let base = keyCap.text?.first {
+            if keyCap.requiresShift, let text = keyCap.text {
+                terminal.sendText(altHeld ? "\u{1B}\(text)" : text)
+                return
+            }
             if ctrlHeld, let scalar = base.lowercased().unicodeScalars.first,
                scalar.value >= 0x61 && scalar.value <= 0x7A {
                 terminal.sendRawData(Data([UInt8(scalar.value - 0x60)]))

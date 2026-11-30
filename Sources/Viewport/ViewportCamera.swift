@@ -26,7 +26,14 @@ public final class ViewportCamera {
         targetCenter = CGPoint(x: 0.5, y: 0.5)
     }
 
+    public func snapToOverviewIfNearNormal() {
+        if targetScale < 1.04 {
+            resetOverview()
+        }
+    }
+
     public func applyManualPan(deltaNormalized: CGPoint) {
+        guard targetScale > 1.01 else { return }
         let next = CGPoint(
             x: targetCenter.x - deltaNormalized.x / max(scale, 1.0),
             y: targetCenter.y - deltaNormalized.y / max(scale, 1.0)
@@ -39,7 +46,7 @@ public final class ViewportCamera {
     }
 
     public func applyManualZoom(scaleMultiplier: CGFloat, anchorNormalized: CGPoint) {
-        let nextScale = max(1.0, min(5.0, targetScale * scaleMultiplier))
+        let nextScale = max(1.0, min(4.0, targetScale * scaleMultiplier))
         let clamped = clampedCenter(
             CGPoint(
                 x: targetCenter.x + (anchorNormalized.x - 0.5) * (1.0 / targetScale - 1.0 / nextScale),

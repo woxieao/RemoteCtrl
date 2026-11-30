@@ -17,10 +17,11 @@ private struct ViewportUniforms {
 public struct MetalViewportView: UIViewRepresentable {
     public let camera: ViewportCamera
     public let pointer: PointerController
+    public let keyboard: KeyboardController
     public let frameBridge: MetalFrameCoordinator
 
     public func makeCoordinator() -> Coordinator {
-        Coordinator(camera: camera, pointer: pointer, frameBridge: frameBridge)
+        Coordinator(camera: camera, pointer: pointer, keyboard: keyboard, frameBridge: frameBridge)
     }
 
     public func makeUIView(context: Context) -> MTKView {
@@ -77,15 +78,17 @@ public struct MetalViewportView: UIViewRepresentable {
     public final class Coordinator: NSObject, MTKViewDelegate, UIGestureRecognizerDelegate {
         let camera: ViewportCamera
         let pointer: PointerController
+        let keyboard: KeyboardController
         let frameBridge: MetalFrameCoordinator
 
         private var lastDrawTime: CFTimeInterval = CACurrentMediaTime()
         private var lastTwoFingerLoc: CGPoint = .zero
         private var lastTapHoldLoc: CGPoint = .zero
 
-        init(camera: ViewportCamera, pointer: PointerController, frameBridge: MetalFrameCoordinator) {
+        init(camera: ViewportCamera, pointer: PointerController, keyboard: KeyboardController, frameBridge: MetalFrameCoordinator) {
             self.camera = camera
             self.pointer = pointer
+            self.keyboard = keyboard
             self.frameBridge = frameBridge
         }
 
@@ -114,6 +117,22 @@ public struct MetalViewportView: UIViewRepresentable {
         @objc func handleTap(_ gesture: UITapGestureRecognizer) {
             guard let view = gesture.view else { return }
             let remote = camera.viewPointToRemote(gesture.location(in: view), in: view.bounds.size)
+
+            // 1. Direct-touch window pick while Alt+Tab / Cmd+Tab switcher is held open
+            if keyboard.isWindowSwitcherActive {
+                pointer.directTap(at: remote)
+                keyboard.endTrackpadWindowSwitch()
+                return
+            }
+
+            // 2. Direct-touch multi-select / range-select while holding Ctrl or Shift on the lower deck
+            if keyboard.hasActivePointerModifier {
+                keyboard.performWithPointerModifiers {
+                    pointer.directTap(at: remote)
+                }
+                return
+            }
+
             pointer.handleViewportTap(at: remote)
         }
 
@@ -124,9 +143,23 @@ public struct MetalViewportView: UIViewRepresentable {
         }
 
         @objc func handleSinglePan(_ gesture: UIPanGestureRecognizer) {
-            guard let view = gesture.view else { return }
+            guard let view = gesture.view, view.bounds.width > 1, view.bounds.height > 1 else { return }
             let loc = gesture.location(in: view)
             let remote = camera.viewPointToRemote(loc, in: view.bounds.size)
+
+            // When locally zoomed in (> 1.04x), dragging the upper viewport smoothly pans the zoomed screen
+            if camera.scale > 1.04 && !pointer.isLeftButtonHeld && !pointer.dragLockEnabled {
+                if gesture.state == .changed {
+                    let trans = gesture.translation(in: view)
+                    gesture.setTranslation(.zero, in: view)
+                    camera.applyManualPan(deltaNormalized: CGPoint(
+                        x: trans.x / view.bounds.width,
+                        y: trans.y / view.bounds.height
+                    ))
+                }
+                return
+            }
+
             switch gesture.state {
             case .began:
                 pointer.handleViewportSinglePanBegan(at: remote)

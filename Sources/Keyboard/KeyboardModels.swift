@@ -6,6 +6,22 @@ public enum KeyboardLayer: Sendable {
     case fn
 }
 
+/// Primary self-drawn keyboard layout density:
+/// - `.full65`: Default 5-row 65% physical laptop keyboard showcasing full remote ergonomics.
+/// - `.compactPhone`: 1:1 native iOS iPhone 4-row keyboard replica sending real hardware scan codes.
+public enum KeyboardDensityMode: String, CaseIterable, Identifiable, Sendable {
+    case full65 = "full65"
+    case compactPhone = "compactPhone"
+
+    public var id: String { rawValue }
+}
+
+public enum CompactKeyboardLayer: Sendable, Equatable {
+    case alpha
+    case numeric
+    case symbols
+}
+
 public enum ModifierLatchState: Sendable {
     case off
     case oneShot
@@ -35,6 +51,7 @@ public enum KeyCapRole: Sendable {
     case symbol
     case fnToggle
     case capsLock
+    case layerSwitch
 }
 
 public struct KeyCap: Identifiable, Sendable {
@@ -48,6 +65,7 @@ public struct KeyCap: Identifiable, Sendable {
     public let fnDescriptor: RemoteKeyDescriptor?
     public let fnLabel: String?
     public let text: String?
+    public let requiresShift: Bool
     public let repeatable: Bool
 
     public init(
@@ -61,6 +79,7 @@ public struct KeyCap: Identifiable, Sendable {
         fnDescriptor: RemoteKeyDescriptor? = nil,
         fnLabel: String? = nil,
         text: String? = nil,
+        requiresShift: Bool = false,
         repeatable: Bool = false
     ) {
         self.id = id ?? "\(role)-\(label)-\(symbolName ?? "")-\(widthWeight)"
@@ -73,6 +92,7 @@ public struct KeyCap: Identifiable, Sendable {
         self.fnDescriptor = fnDescriptor
         self.fnLabel = fnLabel
         self.text = text
+        self.requiresShift = requiresShift
         self.repeatable = repeatable
     }
 
@@ -152,6 +172,27 @@ public struct KeyCap: Identifiable, Sendable {
         )
     }
 
+    public static func shiftedCharacter(
+        _ display: String,
+        baseASCII: Character,
+        widthWeight: CGFloat = 1.0
+    ) -> KeyCap {
+        KeyCap(
+            id: "schar-\(display)",
+            label: display,
+            widthWeight: widthWeight,
+            role: .character,
+            descriptor: RemoteKeyboardPresets.physicalKey(forASCII: baseASCII),
+            text: display,
+            requiresShift: true,
+            repeatable: true
+        )
+    }
+
+    public static func layerKey(id: String, label: String, widthWeight: CGFloat = 1.35) -> KeyCap {
+        KeyCap(id: id, label: label, widthWeight: widthWeight, role: .layerSwitch, repeatable: false)
+    }
+
     public static func symbol(_ text: String) -> KeyCap {
         KeyCap(id: "sym-\(text)", label: text, role: .symbol, text: text, repeatable: true)
     }
@@ -160,11 +201,21 @@ public struct KeyCap: Identifiable, Sendable {
 public struct KeyboardRow: Identifiable, Sendable {
     public let id: String
     public let heightWeight: CGFloat
+    public let leadingInsetWeight: CGFloat
+    public let trailingInsetWeight: CGFloat
     public let items: [KeyCap]
 
-    public init(id: String, heightWeight: CGFloat = 1.0, items: [KeyCap]) {
+    public init(
+        id: String,
+        heightWeight: CGFloat = 1.0,
+        leadingInsetWeight: CGFloat = 0.0,
+        trailingInsetWeight: CGFloat = 0.0,
+        items: [KeyCap]
+    ) {
         self.id = id
         self.heightWeight = heightWeight
+        self.leadingInsetWeight = leadingInsetWeight
+        self.trailingInsetWeight = trailingInsetWeight
         self.items = items
     }
 }

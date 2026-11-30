@@ -7,6 +7,7 @@ public struct HostListView: View {
 
     @State private var editingHost: HostProfile?
     @State private var showNewHostSheet = false
+    @State private var showSettingsSheet = false
     @State private var showSessionLogSheet = false
     @State private var showInputGuideSheet = false
     @State private var filterKind: RemoteProtocolKind? = nil
@@ -26,11 +27,19 @@ public struct HostListView: View {
                 Group {
                     if filteredHosts.isEmpty {
                         ContentUnavailableView {
-                            Label("还没有远程主机", systemImage: "network")
+                            Label(
+                                L10n.t(zh: "还没有远程主机", en: "No Remote Hosts", ja: "リモートホストがありません", ko: "원격 호스트가 없습니다"),
+                                systemImage: "network"
+                            )
                         } description: {
-                            Text("支持 Windows RDP、VNC、苹果远程桌面与 SSH 终端，填好地址和密码即可连接。")
+                            Text(L10n.t(
+                                zh: "支持 Windows RDP、VNC、苹果远程桌面与 SSH 终端，填好地址和密码即可连接。",
+                                en: "Supports Windows RDP, VNC, Apple Remote Desktop, and SSH. Enter an address and credentials to connect.",
+                                ja: "Windows RDP、VNC、Apple Remote Desktop、SSH に対応。アドレスと認証情報を入力して接続できます。",
+                                ko: "Windows RDP, VNC, Apple 원격 데스크톱, SSH를 지원합니다. 주소와 자격 증명을 입력해 연결하세요."
+                            ))
                         } actions: {
-                            Button("添加远程主机") {
+                            Button(L10n.t(zh: "添加远程主机", en: "Add Remote Host", ja: "ホストを追加", ko: "원격 호스트 추가")) {
                                 showNewHostSheet = true
                             }
                             .buttonStyle(.borderedProminent)
@@ -45,12 +54,12 @@ public struct HostListView: View {
                                     Button(role: .destructive) {
                                         store.delete(host)
                                     } label: {
-                                        Label("删除", systemImage: "trash")
+                                        Label(L10n.t(zh: "删除", en: "Delete", ja: "削除", ko: "삭제"), systemImage: "trash")
                                     }
                                     Button {
                                         editingHost = host
                                     } label: {
-                                        Label("编辑", systemImage: "pencil")
+                                        Label(L10n.t(zh: "编辑", en: "Edit", ja: "編集", ko: "편집"), systemImage: "pencil")
                                     }
                                     .tint(.blue)
                                 }
@@ -59,30 +68,45 @@ public struct HostListView: View {
                     }
                 }
             }
-            .navigationTitle("RemoteCtrl")
+            .navigationTitle("Decktop")
             .toolbar {
                 ToolbarItemGroup(placement: .topBarLeading) {
                     Button {
-                        showSessionLogSheet = true
+                        showSettingsSheet = true
                     } label: {
-                        Image(systemName: "doc.text.magnifyingglass")
+                        HStack(spacing: 4) {
+                            Image(systemName: "gearshape.fill")
+                            Text(L10n.t(zh: "设置", en: "Settings", ja: "設定", ko: "설정"))
+                                .font(.subheadline.weight(.medium))
+                        }
                     }
-                    .accessibilityLabel("查看日志")
+                    .accessibilityLabel(L10n.t(zh: "设置", en: "Settings", ja: "設定", ko: "설정"))
 
                     Button {
                         showInputGuideSheet = true
                     } label: {
                         Image(systemName: "questionmark.circle")
                     }
-                    .accessibilityLabel("键鼠与手势指南")
+                    .accessibilityLabel(L10n.t(zh: "键鼠与手势指南", en: "Input Guide", ja: "操作ガイド", ko: "입력 가이드"))
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showSessionLogSheet = true
+                    } label: {
+                        Image(systemName: "doc.text.magnifyingglass")
+                    }
+                    .accessibilityLabel(L10n.t(zh: "查看日志", en: "Logs", ja: "ログ", ko: "로그"))
+
                     Button {
                         showNewHostSheet = true
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .accessibilityLabel(L10n.t(zh: "添加远程主机", en: "Add Host", ja: "ホスト追加", ko: "호스트 추가"))
                 }
+            }
+            .sheet(isPresented: $showSettingsSheet) {
+                AppSettingsSheet()
             }
             .sheet(isPresented: $showSessionLogSheet) {
                 SessionLogViewerSheet()
@@ -111,7 +135,7 @@ public struct HostListView: View {
     private var protocolFilterBar: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                filterChip(title: "全部", kind: nil)
+                filterChip(title: L10n.t(zh: "全部", en: "All", ja: "すべて", ko: "전체"), kind: nil)
                 ForEach(RemoteProtocolKind.allCases) { kind in
                     filterChip(title: kind.shortTag, kind: kind)
                 }
@@ -186,6 +210,7 @@ private struct HostEditorSheet: View {
     @State private var sshPrivateKey: String
     @State private var customPortText: String
     @State private var showAdvanced = false
+    @State private var discovery = LocalDeviceDiscoveryService()
 
     let onSave: (HostProfile, String, String) -> Void
 
@@ -208,20 +233,107 @@ private struct HostEditorSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    Picker("协议", selection: $profile.protocolKind) {
+                    HStack {
+                        Label(
+                            L10n.t(zh: "附近局域网设备", en: "Nearby LAN Devices", ja: "近くの LAN デバイス", ko: "근처 LAN 기기"),
+                            systemImage: "dot.radiowaves.left.and.right"
+                        )
+                        .font(.subheadline.weight(.semibold))
+
+                        Spacer()
+
+                        if discovery.isScanning {
+                            ProgressView()
+                                .controlSize(.small)
+                        }
+
+                        Button(discovery.isScanning
+                               ? L10n.t(zh: "停止", en: "Stop", ja: "停止", ko: "중지")
+                               : L10n.t(zh: "扫描", en: "Scan", ja: "スキャン", ko: "스캔")) {
+                            if discovery.isScanning {
+                                discovery.stop()
+                            } else {
+                                discovery.startScan()
+                            }
+                        }
+                        .font(.subheadline.weight(.medium))
+                    }
+
+                    if discovery.permissionDenied {
+                        Text(L10n.t(
+                            zh: "未授予局域网权限，请前往 iOS「设置 → 隐私与安全性 → 本地网络」开启 Decktop。",
+                            en: "Local Network permission denied. Enable Decktop in iOS Settings → Privacy & Security → Local Network."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    } else if discovery.hosts.isEmpty {
+                        Text(discovery.isScanning
+                             ? L10n.t(
+                                zh: "正在自动发现局域网内开启 RDP / VNC / SSH 的电脑（无需电脑端装软件）...",
+                                en: "Discovering Windows, Mac & Linux hosts on your LAN (zero host install)..."
+                             )
+                             : L10n.t(
+                                zh: "点击「扫描」自动发现同一 Wi-Fi 下的 Windows / Mac / Linux 电脑。",
+                                en: "Tap Scan to discover Windows, Mac & Linux computers on the same Wi-Fi."
+                             ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(discovery.hosts) { device in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(device.displayName)
+                                            .font(.subheadline.weight(.semibold))
+                                        Text(device.ipAddress)
+                                            .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    HStack(spacing: 6) {
+                                        ForEach(device.protocols) { proto in
+                                            Button {
+                                                profile.protocolKind = proto
+                                                profile.address = device.ipAddress
+                                                if profile.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                    profile.name = device.displayName
+                                                }
+                                                customPortText = ""
+                                                discovery.stop()
+                                                HapticFeedback.modeSwitch()
+                                            } label: {
+                                                Text(proto.shortTag)
+                                                    .font(.caption2.weight(.bold))
+                                                    .padding(.horizontal, 8)
+                                                    .padding(.vertical, 4)
+                                                    .background(proto.accentColor.opacity(0.18), in: Capsule())
+                                                    .foregroundStyle(proto.accentColor)
+                                            }
+                                            .buttonStyle(.plain)
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                }
+
+                Section {
+                    Picker(L10n.t(zh: "协议", en: "Protocol", ja: "プロトコル", ko: "프로토콜"), selection: $profile.protocolKind) {
                         ForEach(RemoteProtocolKind.allCases) { kind in
                             Label(kind.displayName, systemImage: kind.systemImage).tag(kind)
                         }
                     }
 
-                    TextField("主机地址（IP 或域名，可选 :端口）", text: $profile.address)
+                    TextField(L10n.t(zh: "主机地址（IP 或域名，可选 :端口）", en: "Host Address (IP or domain, optional :port)", ja: "ホストアドレス（IP またはドメイン）", ko: "호스트 주소 (IP 또는 도메인)"), text: $profile.address)
                         .autocorrectionDisabled()
                         .textInputAutocapitalization(.never)
                         .keyboardType(.URL)
 
                     if let parsed = profile.primaryEndpoint {
                         HStack {
-                            Text("自动识别")
+                            Text(L10n.t(zh: "自动识别", en: "Detected", ja: "自動検出", ko: "자동 감지"))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             Spacer()
@@ -240,7 +352,7 @@ private struct HostEditorSheet: View {
                     }
 
                     if descriptor.supportsSSHKey {
-                        Picker("认证方式", selection: $profile.sshAuthMethod) {
+                        Picker(L10n.t(zh: "认证方式", en: "Authentication", ja: "認証方式", ko: "인증 방식"), selection: $profile.sshAuthMethod) {
                             ForEach(SSHAuthMethod.allCases) { method in
                                 Text(method.displayTitle).tag(method)
                             }
@@ -255,7 +367,7 @@ private struct HostEditorSheet: View {
                             .frame(minHeight: 90)
                             .overlay(alignment: .topLeading) {
                                 if sshPrivateKey.isEmpty {
-                                    Text("粘贴 OpenSSH / PEM 私钥...")
+                                    Text(L10n.t(zh: "粘贴 OpenSSH / PEM 私钥...", en: "Paste OpenSSH / PEM private key..."))
                                         .font(.caption)
                                         .foregroundStyle(.tertiary)
                                         .padding(.top, 8)
@@ -264,7 +376,7 @@ private struct HostEditorSheet: View {
                             }
                     }
 
-                    TextField("名称（选填，留空使用地址）", text: $profile.name)
+                    TextField(L10n.t(zh: "名称（选填，留空使用地址）", en: "Name (optional)", ja: "名前（任意）", ko: "이름 (선택 사항)"), text: $profile.name)
                 }
 
                 if let hint = descriptor.setupHint {
@@ -276,52 +388,52 @@ private struct HostEditorSheet: View {
                 }
 
                 Section {
-                    DisclosureGroup("高级选项", isExpanded: $showAdvanced) {
-                        TextField("自定义端口（默认 \(descriptor.defaultPort)）", text: $customPortText)
+                    DisclosureGroup(L10n.t(zh: "高级选项", en: "Advanced Options", ja: "詳細オプション", ko: "고급 옵션"), isExpanded: $showAdvanced) {
+                        TextField(L10n.t(zh: "自定义端口（默认 \(descriptor.defaultPort)）", en: "Custom Port (default \(descriptor.defaultPort))"), text: $customPortText)
                             .keyboardType(.numberPad)
 
-                        TextField("备用地址（主地址连不上时自动切换）", text: $profile.fallbackAddress)
+                        TextField(L10n.t(zh: "备用地址（主地址连不上时自动切换）", en: "Fallback Address (auto-failover)"), text: $profile.fallbackAddress)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
                             .keyboardType(.URL)
 
-                        Picker("键盘布局", selection: $profile.keyboardOSOverride) {
-                            Text("自动（\(descriptor.defaultKeyboardOS.displayTitle)）").tag(Optional<RemoteKeyboardOS>.none)
+                        Picker(L10n.t(zh: "键盘布局", en: "Keyboard Layout", ja: "キーボード配列", ko: "키보드 레이아웃"), selection: $profile.keyboardOSOverride) {
+                            Text(L10n.t(zh: "自动（\(descriptor.defaultKeyboardOS.displayTitle)）", en: "Auto (\(descriptor.defaultKeyboardOS.displayTitle))")).tag(Optional<RemoteKeyboardOS>.none)
                             ForEach(RemoteKeyboardOS.allCases) { os in
                                 Text(os.displayTitle).tag(Optional(os))
                             }
                         }
 
                         if descriptor.supportsDomain {
-                            TextField("Windows 域（个人电脑留空）", text: $profile.domain)
+                            TextField(L10n.t(zh: "Windows 域（个人电脑留空）", en: "Windows Domain (leave blank for PC)"), text: $profile.domain)
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                         }
 
                         if descriptor.supportsVideoTuning {
-                            Picker("视频编码", selection: $profile.codecPreference) {
+                            Picker(L10n.t(zh: "视频编码", en: "Video Codec"), selection: $profile.codecPreference) {
                                 ForEach(VideoCodecPreference.allCases) { item in
                                     Text(item.displayTitle).tag(item)
                                 }
                             }
-                            Picker("传输策略", selection: $profile.transportPreference) {
+                            Picker(L10n.t(zh: "传输策略", en: "Transport"), selection: $profile.transportPreference) {
                                 ForEach(TransportPreference.allCases) { item in
                                     Text(item.displayTitle).tag(item)
                                 }
                             }
-                            Toggle("同步剪贴板", isOn: $profile.enableClipboard)
+                            Toggle(L10n.t(zh: "同步剪贴板", en: "Clipboard Sync", ja: "クリップボード同期", ko: "클립보드 동기화"), isOn: $profile.enableClipboard)
                         }
                     }
                 }
             }
-            .navigationTitle("配置远程主机")
+            .navigationTitle(L10n.t(zh: "配置远程主机", en: "Configure Host", ja: "ホスト設定", ko: "호스트 설정"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") { dismiss() }
+                    Button(L10n.t(zh: "取消", en: "Cancel", ja: "キャンセル", ko: "취소")) { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("保存") {
+                    Button(L10n.t(zh: "保存", en: "Save", ja: "保存", ko: "저장")) {
                         let trimmedPort = customPortText.trimmingCharacters(in: .whitespacesAndNewlines)
                         profile.portOverride = UInt16(trimmedPort)
                         onSave(profile, password, sshPrivateKey)
@@ -330,38 +442,48 @@ private struct HostEditorSheet: View {
                     .disabled(!profile.isValid)
                 }
             }
+            .onAppear {
+                if profile.address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    discovery.startScan()
+                }
+            }
+            .onDisappear {
+                discovery.stop()
+            }
         }
     }
 }
 
-private struct SessionLogViewerSheet: View {
+public struct SessionLogViewerSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var logStore = DiagnosticLog.shared
     @State private var copied = false
 
-    var body: some View {
+    public init() {}
+
+    public var body: some View {
         NavigationStack {
             ScrollView {
                 let text = logStore.persistedLogText.isEmpty ? logStore.exportText : logStore.persistedLogText
-                Text(text.isEmpty ? "暂无会话日志" : text)
+                Text(text.isEmpty ? L10n.t(zh: "暂无会话日志", en: "No session logs yet", ja: "ログはまだありません", ko: "세션 로그가 없습니다") : text)
                     .font(.system(size: 11, design: .monospaced))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(12)
                     .textSelection(.enabled)
             }
-            .navigationTitle("持久化诊断日志")
+            .navigationTitle(L10n.t(zh: "持久化诊断日志", en: "Diagnostics Log", ja: "診断ログ", ko: "진단 로그"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("关闭") { dismiss() }
+                    Button(L10n.t(zh: "关闭", en: "Close", ja: "閉じる", ko: "닫기")) { dismiss() }
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button(copied ? "已复制" : "复制") {
+                    Button(copied ? L10n.t(zh: "已复制", en: "Copied", ja: "コピー済み", ko: "복사됨") : L10n.t(zh: "复制", en: "Copy", ja: "コピー", ko: "복사")) {
                         let text = logStore.persistedLogText.isEmpty ? logStore.exportText : logStore.persistedLogText
                         UIPasteboard.general.string = text
                         copied = true
                     }
-                    Button("清空", role: .destructive) {
+                    Button(L10n.t(zh: "清空", en: "Clear", ja: "消去", ko: "지우기"), role: .destructive) {
                         logStore.clear()
                     }
                 }

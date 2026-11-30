@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>DuoRDP</string>
+	<string>Decktop</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -29,14 +29,22 @@
 			<string>com.remotectrl.duordp</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>decktop</string>
 				<string>duordp</string>
 			</array>
 		</dict>
 	</array>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_rfb._tcp</string>
+		<string>_ssh._tcp</string>
+		<string>_smb._tcp</string>
+		<string>_workstation._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DuoRDP 需要局域网权限以发现并直连您的 Windows 电脑及传输调试日志。</string>
+	<string>Decktop 需要局域网权限以发现并直连您的 Windows、Mac 与 Linux 电脑及传输调试日志。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

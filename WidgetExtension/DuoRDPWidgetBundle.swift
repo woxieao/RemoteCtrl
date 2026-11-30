@@ -10,19 +10,23 @@ struct DuoRDPWidgetBundle: WidgetBundle {
 }
 
 struct SessionLiveActivityWidget: Widget {
-    private let resumeURL = URL(string: "duordp://resume")
+    private let resumeURL = URL(string: "decktop://resume")
 
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SessionLiveActivityAttributes.self) { context in
+            let isStale = context.isStale
+            let connected = context.state.isConnected && !isStale
+            let tint = statusColor(isConnected: connected, isStale: isStale)
+
             // Lock Screen / Notification Center Banner
             HStack(spacing: 12) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(statusColor(context.state.isConnected).opacity(0.18))
+                        .fill(tint.opacity(0.18))
                         .frame(width: 40, height: 40)
                     Image(systemName: "desktopcomputer")
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(statusColor(context.state.isConnected))
+                        .foregroundStyle(tint)
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -38,20 +42,20 @@ struct SessionLiveActivityWidget: Widget {
                             .background(Color.white.opacity(0.14), in: Capsule())
                             .foregroundStyle(.white.opacity(0.9))
                     }
-                    Text("\(context.attributes.address) · \(context.state.statusText)")
+                    Text(bannerSubtitle(for: context))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.72))
+                        .foregroundStyle(.white.opacity(isStale ? 0.56 : 0.72))
                         .lineLimit(1)
                 }
 
                 Spacer(minLength: 8)
 
-                Text("返回")
+                Text(isStale ? "重连" : "返回")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
-                    .background(Color.accentColor, in: Capsule())
+                    .background(isStale ? Color.white.opacity(0.18) : Color.accentColor, in: Capsule())
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
@@ -59,12 +63,16 @@ struct SessionLiveActivityWidget: Widget {
             .activitySystemActionForegroundColor(.white)
             .widgetURL(resumeURL)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let isStale = context.isStale
+            let connected = context.state.isConnected && !isStale
+            let tint = statusColor(isConnected: connected, isStale: isStale)
+
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
                         Image(systemName: "desktopcomputer")
                             .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(statusColor(context.state.isConnected))
+                            .foregroundStyle(tint)
                         Text(context.attributes.protocolTag)
                             .font(.caption.weight(.bold))
                             .foregroundStyle(.white)
@@ -75,11 +83,11 @@ struct SessionLiveActivityWidget: Widget {
                 DynamicIslandExpandedRegion(.trailing) {
                     HStack(spacing: 4) {
                         Circle()
-                            .fill(statusColor(context.state.isConnected))
+                            .fill(tint)
                             .frame(width: 7, height: 7)
-                        Text(context.state.isConnected ? "已连接" : "重连中")
+                        Text(statusBadgeText(isConnected: connected, isStale: isStale))
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(.white.opacity(isStale ? 0.65 : 0.9))
                     }
                     .padding(.trailing, 4)
                 }
@@ -97,12 +105,12 @@ struct SessionLiveActivityWidget: Widget {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Text("轻点回到远程桌面")
+                        Text(isStale ? "轻点重新连接" : "轻点回到远程桌面")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Color.accentColor, in: Capsule())
+                            .background(isStale ? Color.white.opacity(0.18) : Color.accentColor, in: Capsule())
                     }
                     .padding(.horizontal, 6)
                     .padding(.top, 4)
@@ -111,26 +119,39 @@ struct SessionLiveActivityWidget: Widget {
                 HStack(spacing: 4) {
                     Image(systemName: "desktopcomputer")
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(statusColor(context.state.isConnected))
+                        .foregroundStyle(tint)
                     Circle()
-                        .fill(statusColor(context.state.isConnected))
+                        .fill(tint)
                         .frame(width: 5, height: 5)
                 }
             } compactTrailing: {
                 Text(context.attributes.protocolTag)
                     .font(.caption2.weight(.bold))
-                    .foregroundStyle(.white.opacity(0.92))
+                    .foregroundStyle(.white.opacity(isStale ? 0.56 : 0.92))
             } minimal: {
                 Image(systemName: "desktopcomputer")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(statusColor(context.state.isConnected))
+                    .foregroundStyle(tint)
             }
             .widgetURL(resumeURL)
-            .keylineTint(statusColor(context.state.isConnected))
+            .keylineTint(tint)
         }
     }
 
-    private func statusColor(_ isConnected: Bool) -> Color {
-        isConnected ? .green : .orange
+    private func statusColor(isConnected: Bool, isStale: Bool) -> Color {
+        if isStale { return .gray }
+        return isConnected ? .green : .orange
+    }
+
+    private func statusBadgeText(isConnected: Bool, isStale: Bool) -> String {
+        if isStale { return "已断开" }
+        return isConnected ? "已连接" : "重连中"
+    }
+
+    private func bannerSubtitle(for context: ActivityViewContext<SessionLiveActivityAttributes>) -> String {
+        if context.isStale {
+            return "\(context.attributes.address) · 会话已结束"
+        }
+        return "\(context.attributes.address) · \(context.state.statusText)"
     }
 }

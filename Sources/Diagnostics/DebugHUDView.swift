@@ -14,7 +14,7 @@ public struct DebugHUDView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("RemoteCtrl 诊断台 [\(protocolKind.shortTag)]")
+                Text("Decktop 诊断台 [\(protocolKind.shortTag)]")
                     .font(.headline)
                 Spacer()
                 Text(String(format: "%.0f FPS · %@", fps, transportSummary))

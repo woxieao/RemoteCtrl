@@ -1,25 +1,28 @@
 import SwiftUI
 import UIKit
 
-/// ThinkPad-style 3-segment hardware deck bar supporting true independent multi-touch:
-/// Left physical button (L) | Center one-tap [Trackpad / Keyboard] thumb toggle | Right physical button (R).
-/// Users can hold L/R with one thumb while dragging across the upper surface with another finger,
-/// or tap the center key anytime to flip cleanly between 100% keyboard and 100% pure laptop trackpad.
+/// Realistic laptop-style 3-segment hardware mouse bar supporting independent multi-touch:
+/// - Textless tactile Left & Right physical laptop keys with sculpted top bevel, subtle hardware ridge & press depression.
+/// - Center thumb toggle between Keyboard and Trackpad that narrows cleanly in pure Trackpad mode (>= 44pt hit target)
+///   to give maximum width to the physical mouse buttons.
 public struct HardwareMouseButtonBar: UIViewRepresentable {
     public let pointer: PointerController
     public let isTrackpadMode: Bool
     public var compact: Bool = false
+    public var theme: DeckTheme = DeckTheme.preset(for: .modernDark)
     public let onToggleTrackpad: () -> Void
 
     public init(
         pointer: PointerController,
         isTrackpadMode: Bool,
         compact: Bool = false,
+        theme: DeckTheme = DeckTheme.preset(for: .modernDark),
         onToggleTrackpad: @escaping () -> Void
     ) {
         self.pointer = pointer
         self.isTrackpadMode = isTrackpadMode
         self.compact = compact
+        self.theme = theme
         self.onToggleTrackpad = onToggleTrackpad
     }
 
@@ -28,6 +31,7 @@ public struct HardwareMouseButtonBar: UIViewRepresentable {
             pointer: pointer,
             isTrackpadMode: isTrackpadMode,
             compact: compact,
+            theme: theme,
             onToggleTrackpad: onToggleTrackpad
         )
     }
@@ -38,7 +42,8 @@ public struct HardwareMouseButtonBar: UIViewRepresentable {
             leftPressed: pointer.isLeftButtonHeld,
             rightPressed: pointer.isRightButtonHeld,
             isTrackpadMode: isTrackpadMode,
-            compact: compact
+            compact: compact,
+            theme: theme
         )
     }
 }
@@ -53,15 +58,13 @@ public final class MouseButtonPairView: UIView {
     private let pointer: PointerController
     public var onToggleTrackpad: () -> Void
 
-    private let leftPane = UIView()
+    private let leftPane = LaptopHardwareKeyView(side: .left)
     private let centerPane = UIView()
     private let centerPill = UIView()
-    private let rightPane = UIView()
-    private let leftDivider = UIView()
-    private let rightDivider = UIView()
+    private let rightPane = LaptopHardwareKeyView(side: .right)
+    private let leftSeam = UIView()
+    private let rightSeam = UIView()
 
-    private let leftMark = UILabel()
-    private let rightMark = UILabel()
     private let centerIcon = UIImageView()
     private let centerLabel = UILabel()
     private let centerStack = UIStackView()
@@ -69,52 +72,37 @@ public final class MouseButtonPairView: UIView {
     private var activeTouches: [ObjectIdentifier: SegmentTouch] = [:]
     private var isTrackpadMode: Bool
     private var compact: Bool
+    private var theme: DeckTheme
     private var isCenterPressed: Bool = false
-
-    private let idleColor = UIColor(red: 0.115, green: 0.122, blue: 0.143, alpha: 1.0)
-    private let pressedColor = UIColor(red: 0.215, green: 0.235, blue: 0.290, alpha: 1.0)
-    private let centerIdlePill = UIColor.white.withAlphaComponent(0.07)
-    private let centerPressedPill = UIColor.white.withAlphaComponent(0.18)
-    private let centerActivePill = UIColor.systemCyan.withAlphaComponent(0.20)
-    private let centerActiveBorder = UIColor.systemCyan.withAlphaComponent(0.45)
 
     public init(
         pointer: PointerController,
         isTrackpadMode: Bool,
         compact: Bool,
+        theme: DeckTheme,
         onToggleTrackpad: @escaping () -> Void
     ) {
         self.pointer = pointer
         self.isTrackpadMode = isTrackpadMode
         self.compact = compact
+        self.theme = theme
         self.onToggleTrackpad = onToggleTrackpad
         super.init(frame: .zero)
 
         isMultipleTouchEnabled = true
-        backgroundColor = idleColor
+        backgroundColor = theme.mouseBarBase.uiColor
 
-        leftPane.backgroundColor = idleColor
-        centerPane.backgroundColor = idleColor
-        rightPane.backgroundColor = idleColor
-        leftDivider.backgroundColor = UIColor.white.withAlphaComponent(0.10)
-        rightDivider.backgroundColor = UIColor.white.withAlphaComponent(0.10)
+        centerPane.backgroundColor = .clear
+        leftSeam.backgroundColor = theme.mouseSeam.uiColor
+        rightSeam.backgroundColor = theme.mouseSeam.uiColor
 
         centerPill.layer.cornerRadius = compact ? 7 : 9
         centerPill.layer.cornerCurve = .continuous
         centerPill.layer.borderWidth = 0.8
 
-        leftMark.text = compact ? "L" : "左键"
-        rightMark.text = compact ? "R" : "右键"
-        for label in [leftMark, rightMark] {
-            label.font = .systemFont(ofSize: compact ? 11.5 : 12.5, weight: .medium)
-            label.textColor = UIColor.white.withAlphaComponent(0.42)
-            label.isUserInteractionEnabled = false
-            label.translatesAutoresizingMaskIntoConstraints = false
-        }
-
         centerIcon.contentMode = .scaleAspectFit
         centerIcon.isUserInteractionEnabled = false
-        centerLabel.font = .systemFont(ofSize: compact ? 11.5 : 12.5, weight: .semibold)
+        centerLabel.font = .systemFont(ofSize: compact ? 11.0 : 12.0, weight: .semibold)
         centerLabel.isUserInteractionEnabled = false
 
         centerStack.axis = .horizontal
@@ -125,56 +113,15 @@ public final class MouseButtonPairView: UIView {
         centerStack.addArrangedSubview(centerIcon)
         centerStack.addArrangedSubview(centerLabel)
 
-        for sub in [leftPane, centerPane, rightPane, leftDivider, rightDivider] {
+        for sub in [leftPane, centerPane, rightPane, leftSeam, rightSeam] {
             sub.isUserInteractionEnabled = false
-            sub.translatesAutoresizingMaskIntoConstraints = false
             addSubview(sub)
         }
         centerPill.isUserInteractionEnabled = false
-        centerPill.translatesAutoresizingMaskIntoConstraints = false
-
-        leftPane.addSubview(leftMark)
-        rightPane.addSubview(rightMark)
         centerPane.addSubview(centerPill)
         centerPill.addSubview(centerStack)
 
         NSLayoutConstraint.activate([
-            leftPane.leadingAnchor.constraint(equalTo: leadingAnchor),
-            leftPane.topAnchor.constraint(equalTo: topAnchor),
-            leftPane.bottomAnchor.constraint(equalTo: bottomAnchor),
-            leftPane.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.34),
-
-            centerPane.leadingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            centerPane.topAnchor.constraint(equalTo: topAnchor),
-            centerPane.bottomAnchor.constraint(equalTo: bottomAnchor),
-            centerPane.widthAnchor.constraint(equalTo: widthAnchor, multiplier: 0.32),
-
-            rightPane.leadingAnchor.constraint(equalTo: centerPane.trailingAnchor),
-            rightPane.trailingAnchor.constraint(equalTo: trailingAnchor),
-            rightPane.topAnchor.constraint(equalTo: topAnchor),
-            rightPane.bottomAnchor.constraint(equalTo: bottomAnchor),
-
-            leftDivider.leadingAnchor.constraint(equalTo: leftPane.trailingAnchor),
-            leftDivider.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            leftDivider.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-            leftDivider.widthAnchor.constraint(equalToConstant: 1),
-
-            rightDivider.leadingAnchor.constraint(equalTo: centerPane.trailingAnchor),
-            rightDivider.topAnchor.constraint(equalTo: topAnchor, constant: 9),
-            rightDivider.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -9),
-            rightDivider.widthAnchor.constraint(equalToConstant: 1),
-
-            leftMark.centerXAnchor.constraint(equalTo: leftPane.centerXAnchor),
-            leftMark.centerYAnchor.constraint(equalTo: leftPane.centerYAnchor),
-
-            rightMark.centerXAnchor.constraint(equalTo: rightPane.centerXAnchor),
-            rightMark.centerYAnchor.constraint(equalTo: rightPane.centerYAnchor),
-
-            centerPill.leadingAnchor.constraint(equalTo: centerPane.leadingAnchor, constant: 6),
-            centerPill.trailingAnchor.constraint(equalTo: centerPane.trailingAnchor, constant: -6),
-            centerPill.topAnchor.constraint(equalTo: centerPane.topAnchor, constant: 5),
-            centerPill.bottomAnchor.constraint(equalTo: centerPane.bottomAnchor, constant: -5),
-
             centerStack.centerXAnchor.constraint(equalTo: centerPill.centerXAnchor),
             centerStack.centerYAnchor.constraint(equalTo: centerPill.centerYAnchor)
         ])
@@ -185,56 +132,100 @@ public final class MouseButtonPairView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    public override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width
+        let h = bounds.height
+        guard w > 10, h > 10 else { return }
+
+        // In pure trackpad mode, narrow the center toggle to a compact 50pt pill (>= 44pt hit target)
+        // so the realistic laptop left/right keys expand generously.
+        let centerW: CGFloat = isTrackpadMode
+            ? min(54, max(46, w * 0.14))
+            : min(104, max(76, w * 0.25))
+        let seamW: CGFloat = 1.5
+        let sideW = max(10, (w - centerW - seamW * 2) * 0.5)
+
+        leftPane.frame = CGRect(x: 0, y: 0, width: sideW, height: h)
+        leftSeam.frame = CGRect(x: sideW, y: 4, width: seamW, height: max(4, h - 8))
+        centerPane.frame = CGRect(x: sideW + seamW, y: 0, width: centerW, height: h)
+        rightSeam.frame = CGRect(x: sideW + seamW + centerW, y: 4, width: seamW, height: max(4, h - 8))
+        rightPane.frame = CGRect(x: sideW + seamW * 2 + centerW, y: 0, width: w - (sideW + seamW * 2 + centerW), height: h)
+
+        let pillInsetH: CGFloat = isTrackpadMode ? 4 : 6
+        let pillInsetV: CGFloat = 5
+        centerPill.frame = centerPane.bounds.insetBy(dx: pillInsetH, dy: pillInsetV)
+    }
+
     public func updateState(
         leftPressed: Bool,
         rightPressed: Bool,
         isTrackpadMode: Bool,
-        compact: Bool
+        compact: Bool,
+        theme: DeckTheme
     ) {
+        let modeChanged = (self.isTrackpadMode != isTrackpadMode)
         self.isTrackpadMode = isTrackpadMode
         self.compact = compact
-        leftMark.text = compact ? "L" : "左键"
-        rightMark.text = compact ? "R" : "右键"
+        self.theme = theme
+        if modeChanged {
+            setNeedsLayout()
+            UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                self.layoutIfNeeded()
+            }
+        }
         refreshVisuals(leftPressed: leftPressed, rightPressed: rightPressed)
     }
 
     private func refreshVisuals(leftPressed: Bool, rightPressed: Bool) {
-        leftPane.backgroundColor = leftPressed ? pressedColor : idleColor
-        rightPane.backgroundColor = rightPressed ? pressedColor : idleColor
+        backgroundColor = theme.mouseBarBase.uiColor
+        leftSeam.backgroundColor = theme.mouseSeam.uiColor
+        rightSeam.backgroundColor = theme.mouseSeam.uiColor
+
+        leftPane.applyTheme(theme)
+        rightPane.applyTheme(theme)
+        leftPane.isPressed = leftPressed
+        rightPane.isPressed = rightPressed
 
         let symName = isTrackpadMode ? "keyboard" : "rectangle.and.hand.point.up.left"
-        let title = isTrackpadMode ? "键盘" : (compact ? "触控" : "触控板")
         let tint: UIColor = isTrackpadMode
-            ? UIColor.systemCyan
-            : UIColor.white.withAlphaComponent(0.84)
+            ? theme.keyFnAccent.uiColor
+            : theme.topBarForeground.uiColor
 
         let symConfig = UIImage.SymbolConfiguration(pointSize: compact ? 11.5 : 13.0, weight: .semibold)
         centerIcon.image = UIImage(systemName: symName, withConfiguration: symConfig)
         centerIcon.tintColor = tint
-        centerLabel.text = title
-        centerLabel.textColor = tint
+
+        if isTrackpadMode {
+            centerLabel.isHidden = true
+            centerLabel.text = nil
+        } else {
+            centerLabel.isHidden = false
+            centerLabel.text = L10n.t(zh: "触控", en: "Pad", ja: "パッド", ko: "패드")
+            centerLabel.textColor = tint
+        }
 
         if isCenterPressed {
-            centerPill.backgroundColor = centerPressedPill
-            centerPill.layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+            centerPill.backgroundColor = theme.topBarPillFill.uiColor.withAlphaComponent(0.24)
+            centerPill.layer.borderColor = theme.topBarDivider.uiColor.cgColor
         } else if isTrackpadMode {
-            centerPill.backgroundColor = centerActivePill
-            centerPill.layer.borderColor = centerActiveBorder.cgColor
+            centerPill.backgroundColor = theme.keyFnAccent.uiColor.withAlphaComponent(0.18)
+            centerPill.layer.borderColor = theme.keyFnAccent.uiColor.withAlphaComponent(0.48).cgColor
         } else {
-            centerPill.backgroundColor = centerIdlePill
-            centerPill.layer.borderColor = UIColor.white.withAlphaComponent(0.10).cgColor
+            centerPill.backgroundColor = theme.topBarPillFill.uiColor
+            centerPill.layer.borderColor = theme.topBarDivider.uiColor.cgColor
         }
     }
 
     public override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        let w = max(bounds.width, 1)
+        let centerHit = centerPane.frame
         for touch in touches {
             let loc = touch.location(in: self)
             let id = ObjectIdentifier(touch)
-            if loc.x < w * 0.34 {
+            if loc.x < centerHit.minX {
                 activeTouches[id] = .mouse(.left)
                 pointer.pressPhysicalButton(.left)
-            } else if loc.x > w * 0.66 {
+            } else if loc.x > centerHit.maxX {
                 activeTouches[id] = .mouse(.right)
                 pointer.pressPhysicalButton(.right)
             } else {
@@ -284,5 +275,110 @@ public final class MouseButtonPairView: UIView {
             leftPressed: pointer.isLeftButtonHeld,
             rightPressed: pointer.isRightButtonHeld
         )
+    }
+}
+
+// MARK: - Sculpted Textless Realistic Laptop Mouse Key View
+
+@MainActor
+private final class LaptopHardwareKeyView: UIView {
+    enum Side {
+        case left
+        case right
+    }
+
+    let side: Side
+    var isPressed: Bool = false {
+        didSet {
+            if oldValue != isPressed {
+                setNeedsDisplay()
+            }
+        }
+    }
+
+    var idleTopColor = UIColor(red: 0.140, green: 0.148, blue: 0.172, alpha: 1.0)
+    var idleBottomColor = UIColor(red: 0.108, green: 0.114, blue: 0.134, alpha: 1.0)
+    var pressedTopColor = UIColor(red: 0.088, green: 0.095, blue: 0.115, alpha: 1.0)
+    var pressedBottomColor = UIColor(red: 0.132, green: 0.144, blue: 0.175, alpha: 1.0)
+    var bevelHighlightColor = UIColor.white.withAlphaComponent(0.14)
+    var accentStripColor = UIColor.white.withAlphaComponent(0.16)
+    private var appliedThemeID: DeckThemeID?
+
+    func applyTheme(_ theme: DeckTheme) {
+        guard appliedThemeID != theme.id else { return }
+        appliedThemeID = theme.id
+        idleTopColor = theme.mouseKeyIdleTop.uiColor
+        idleBottomColor = theme.mouseKeyIdleBottom.uiColor
+        pressedTopColor = theme.mouseKeyPressedTop.uiColor
+        pressedBottomColor = theme.mouseKeyPressedBottom.uiColor
+        bevelHighlightColor = theme.mouseKeyBevelHighlight.uiColor
+        accentStripColor = theme.mouseKeyAccentStrip.uiColor
+        setNeedsDisplay()
+    }
+
+    init(side: Side) {
+        self.side = side
+        super.init(frame: .zero)
+        isOpaque = false
+        backgroundColor = .clear
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 8, bounds.height > 8 else { return }
+
+        let inset = bounds.insetBy(dx: 1.5, dy: 2.0)
+        let path = UIBezierPath(roundedRect: inset, cornerRadius: 8.0)
+
+        ctx.saveGState()
+        ctx.addPath(path.cgPath)
+        ctx.clip()
+
+        let colors = [
+            (isPressed ? pressedTopColor : idleTopColor).cgColor,
+            (isPressed ? pressedBottomColor : idleBottomColor).cgColor
+        ] as CFArray
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                gradient,
+                start: CGPoint(x: inset.midX, y: inset.minY),
+                end: CGPoint(x: inset.midX, y: inset.maxY),
+                options: []
+            )
+        }
+
+        // Top sculpted bevel highlight when idle; subtle recessed top shadow when pressed
+        if isPressed {
+            UIColor.black.withAlphaComponent(0.32).setFill()
+            ctx.fill(CGRect(x: inset.minX, y: inset.minY, width: inset.width, height: 2.0))
+        } else {
+            bevelHighlightColor.setFill()
+            ctx.fill(CGRect(x: inset.minX, y: inset.minY, width: inset.width, height: 1.0))
+        }
+
+        // Subtle tactile hardware ridge (textless laptop physical button signature)
+        let ridgeW = min(28, inset.width * 0.24)
+        let ridgeH: CGFloat = 2.0
+        let ridgeX = (side == .left)
+            ? inset.maxX - ridgeW - 14
+            : inset.minX + 14
+        let ridgeRect = CGRect(
+            x: ridgeX,
+            y: inset.minY + (isPressed ? 6.5 : 5.5),
+            width: ridgeW,
+            height: ridgeH
+        )
+        accentStripColor.setFill()
+        UIBezierPath(roundedRect: ridgeRect, cornerRadius: 1.0).fill()
+
+        ctx.restoreGState()
+
+        // Crisp subtle perimeter bevel
+        UIColor.white.withAlphaComponent(isPressed ? 0.04 : 0.08).setStroke()
+        path.lineWidth = 0.6
+        path.stroke()
     }
 }

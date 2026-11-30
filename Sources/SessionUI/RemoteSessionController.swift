@@ -25,10 +25,11 @@ public final class RemoteSessionController {
     public var showDebugHUD: Bool = false
 
     public private(set) var isConnected: Bool = false
+    public private(set) var isConnecting: Bool = true
     public private(set) var isReconnecting: Bool = false
     public private(set) var reconnectAttempt: Int = 0
-    public private(set) var statusMessage: String = "正在连接..."
-    public private(set) var transportSummary: String = "连接中"
+    public private(set) var statusMessage: String = L10n.t(zh: "正在连接...", en: "Connecting...", ja: "接続中...", ko: "연결 중...")
+    public private(set) var transportSummary: String = L10n.t(zh: "连接中", en: "Connecting", ja: "接続中", ko: "연결 중")
     /// True when the local iPhone pasteboard contains unsynced text (checked via zero-popup `changeCount` + `hasStrings`).
     public private(set) var hasPendingLocalClipboardText: Bool = false
 
@@ -237,9 +238,16 @@ public final class RemoteSessionController {
         effectiveProfile.desktopWidth = matched.width
         effectiveProfile.desktopHeight = matched.height
 
+        isConnecting = true
         statusMessage = reconnectAttempt > 0
-            ? "正在重连 (\(reconnectAttempt)/\(maxAutoReconnectAttempts)) \(target.displayAddress)..."
-            : "正在连接 \(target.displayAddress)..."
+            ? L10n.t(
+                zh: "正在重连 (\(reconnectAttempt)/\(maxAutoReconnectAttempts)) \(target.displayAddress)...",
+                en: "Reconnecting (\(reconnectAttempt)/\(maxAutoReconnectAttempts)) \(target.displayAddress)..."
+            )
+            : L10n.t(
+                zh: "正在连接 \(target.displayAddress)...",
+                en: "Connecting to \(target.displayAddress)..."
+            )
         DiagnosticLog.shared.log(
             .info,
             category: profile.protocolKind.shortTag,
@@ -257,6 +265,7 @@ public final class RemoteSessionController {
         switch event {
         case let .connected(width, height, transport):
             isConnected = true
+            isConnecting = false
             isReconnecting = false
             hasEverConnected = true
             reconnectAttempt = 0
@@ -310,6 +319,7 @@ public final class RemoteSessionController {
         switch event {
         case let .connected(banner):
             isConnected = true
+            isConnecting = false
             isReconnecting = false
             hasEverConnected = true
             reconnectAttempt = 0
@@ -335,6 +345,7 @@ public final class RemoteSessionController {
     private func handleDisconnect(_ error: String?) {
         let wasConnected = isConnected
         isConnected = false
+        isConnecting = false
         displayReconciler.markDisconnected()
         pointer.releaseAllButtons()
         keyboard.releaseAllKeys()

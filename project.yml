@@ -73,6 +73,7 @@ targets:
       - sdk: QuartzCore.framework
       - sdk: AudioToolbox.framework
       - sdk: AVFoundation.framework
+      - sdk: CoreHaptics.framework
       - sdk: Security.framework
       - sdk: Network.framework
       - sdk: CoreGraphics.framework

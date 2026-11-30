@@ -21,6 +21,97 @@ open class BaseKeyboardLayout: @unchecked Sendable {
         ]
     }
 
+    // MARK: - 1:1 Native iOS iPhone 4-Row Compact Keyboard Layout (Hardware Scan Codes)
+
+    open func makeCompactPhoneRows(layer: CompactKeyboardLayer) -> [KeyboardRow] {
+        switch layer {
+        case .alpha:
+            return [
+                KeyboardRow(id: "ios-alpha-1", heightWeight: 1.0, items: [
+                    .character("q"), .character("w"), .character("e"), .character("r"), .character("t"),
+                    .character("y"), .character("u"), .character("i"), .character("o"), .character("p")
+                ]),
+                KeyboardRow(id: "ios-alpha-2", heightWeight: 1.0, leadingInsetWeight: 0.5, trailingInsetWeight: 0.5, items: [
+                    .character("a"), .character("s"), .character("d"), .character("f"), .character("g"),
+                    .character("h"), .character("j"), .character("k"), .character("l")
+                ]),
+                KeyboardRow(id: "ios-alpha-3", heightWeight: 1.0, items: [
+                    .modifier(id: "k-ios-shift", label: "", symbolName: "shift", widthWeight: 1.45, descriptor: RemoteKeyboardPresets.leftShift),
+                    .character("z"), .character("x"), .character("c"), .character("v"), .character("b"), .character("n"), .character("m"),
+                    .special(id: "k-ios-bs", label: "", symbolName: "delete.left", widthWeight: 1.45, descriptor: RemoteKeyboardPresets.backspace, repeatable: true)
+                ]),
+                makeCompactPhoneBottomRow(layerSwitchID: "k-layer-123", layerSwitchLabel: "123")
+            ]
+
+        case .numeric:
+            return [
+                KeyboardRow(id: "ios-num-1", heightWeight: 1.0, items: [
+                    .character("1", label: "1"), .character("2", label: "2"), .character("3", label: "3"),
+                    .character("4", label: "4"), .character("5", label: "5"), .character("6", label: "6"),
+                    .character("7", label: "7"), .character("8", label: "8"), .character("9", label: "9"),
+                    .character("0", label: "0")
+                ]),
+                KeyboardRow(id: "ios-num-2", heightWeight: 1.0, items: [
+                    .character("-", label: "-"), .character("/", label: "/"),
+                    .shiftedCharacter(":", baseASCII: ";"), .character(";", label: ";"),
+                    .shiftedCharacter("(", baseASCII: "9"), .shiftedCharacter(")", baseASCII: "0"),
+                    .shiftedCharacter("$", baseASCII: "4"), .shiftedCharacter("&", baseASCII: "7"),
+                    .shiftedCharacter("@", baseASCII: "2"), .shiftedCharacter("\"", baseASCII: "'")
+                ]),
+                KeyboardRow(id: "ios-num-3", heightWeight: 1.0, items: [
+                    .layerKey(id: "k-layer-sym", label: "#+=", widthWeight: 1.45),
+                    .character(".", label: ".", widthWeight: 1.42),
+                    .character(",", label: ",", widthWeight: 1.42),
+                    .shiftedCharacter("?", baseASCII: "/", widthWeight: 1.42),
+                    .shiftedCharacter("!", baseASCII: "1", widthWeight: 1.42),
+                    .character("'", label: "'", widthWeight: 1.42),
+                    .special(id: "k-ios-bs-num", label: "", symbolName: "delete.left", widthWeight: 1.45, descriptor: RemoteKeyboardPresets.backspace, repeatable: true)
+                ]),
+                makeCompactPhoneBottomRow(layerSwitchID: "k-layer-abc", layerSwitchLabel: "ABC")
+            ]
+
+        case .symbols:
+            return [
+                KeyboardRow(id: "ios-sym-1", heightWeight: 1.0, items: [
+                    .character("[", label: "["), .character("]", label: "]"),
+                    .shiftedCharacter("{", baseASCII: "["), .shiftedCharacter("}", baseASCII: "]"),
+                    .shiftedCharacter("#", baseASCII: "3"), .shiftedCharacter("%", baseASCII: "5"),
+                    .shiftedCharacter("^", baseASCII: "6"), .shiftedCharacter("*", baseASCII: "8"),
+                    .shiftedCharacter("+", baseASCII: "="), .character("=", label: "=")
+                ]),
+                KeyboardRow(id: "ios-sym-2", heightWeight: 1.0, items: [
+                    .shiftedCharacter("_", baseASCII: "-"), .character("\\", label: "\\"),
+                    .shiftedCharacter("|", baseASCII: "\\"), .shiftedCharacter("~", baseASCII: "`"),
+                    .shiftedCharacter("<", baseASCII: ","), .shiftedCharacter(">", baseASCII: "."),
+                    .character("`", label: "`"), .shiftedCharacter("$", baseASCII: "4"),
+                    .shiftedCharacter("&", baseASCII: "7"), .shiftedCharacter("@", baseASCII: "2")
+                ]),
+                KeyboardRow(id: "ios-sym-3", heightWeight: 1.0, items: [
+                    .layerKey(id: "k-layer-123", label: "123", widthWeight: 1.45),
+                    .character(".", label: ".", widthWeight: 1.42),
+                    .character(",", label: ",", widthWeight: 1.42),
+                    .shiftedCharacter("?", baseASCII: "/", widthWeight: 1.42),
+                    .shiftedCharacter("!", baseASCII: "1", widthWeight: 1.42),
+                    .character("'", label: "'", widthWeight: 1.42),
+                    .special(id: "k-ios-bs-sym", label: "", symbolName: "delete.left", widthWeight: 1.45, descriptor: RemoteKeyboardPresets.backspace, repeatable: true)
+                ]),
+                makeCompactPhoneBottomRow(layerSwitchID: "k-layer-abc", layerSwitchLabel: "ABC")
+            ]
+        }
+    }
+
+    private func makeCompactPhoneBottomRow(layerSwitchID: String, layerSwitchLabel: String) -> KeyboardRow {
+        let primaryMod: KeyCap = (osKind == .macOS)
+            ? .modifier(id: "k-ios-cmd", label: "⌘", widthWeight: 1.15, descriptor: RemoteKeyboardPresets.leftCmd)
+            : .modifier(id: "k-ios-ctrl", label: "Ctrl", widthWeight: 1.15, descriptor: RemoteKeyboardPresets.leftCtrl)
+        return KeyboardRow(id: "ios-bottom-\(layerSwitchID)", heightWeight: 1.04, items: [
+            .layerKey(id: layerSwitchID, label: layerSwitchLabel, widthWeight: 1.45),
+            primaryMod,
+            .special(id: "k-ios-space", label: "space", widthWeight: 4.95, descriptor: RemoteKeyboardPresets.space, role: .character, repeatable: true),
+            .special(id: "k-ios-return", label: "return", widthWeight: 2.45, descriptor: RemoteKeyboardPresets.enter, repeatable: true)
+        ])
+    }
+
     open func makeNumberRow() -> KeyboardRow {
         let fKeys = RemoteKeyboardPresets.functionKeys
         return KeyboardRow(id: "row-num", heightWeight: 1.0, items: [

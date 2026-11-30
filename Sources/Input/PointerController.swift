@@ -20,7 +20,6 @@ public final class PointerController {
     private var tapHoldDragActive: Bool = false
     private var scrollResidualX: CGFloat = 0
     private var scrollResidualY: CGFloat = 0
-    private var pinchResidual: CGFloat = 0
 
     public init() {}
 
@@ -117,6 +116,12 @@ public final class PointerController {
         sendMove(to: next)
     }
 
+    /// Moves cursor directly to an absolute remote pixel coordinate and sends a crisp left-click.
+    public func directTap(at remotePoint: CGPoint) {
+        moveCursorAbsolute(to: remotePoint)
+        tapButton(.left)
+    }
+
     public func beginTrackpadPan() {
         if dragLockEnabled && !isLeftButtonHeld {
             pressButton(.left, haptic: .dragGrab)
@@ -207,27 +212,6 @@ public final class PointerController {
     public func resetScrollAccumulator() {
         scrollResidualX = 0
         scrollResidualY = 0
-    }
-
-    public func resetPinchAccumulator() {
-        pinchResidual = 0
-    }
-
-    /// Sends wheel ticks paired with a held Ctrl modifier for laptop-style two-finger pinch zoom.
-    /// Positive `spanDelta` (fingers spreading apart) zooms IN (positive wheel).
-    public func sendPinchZoom(spanDelta: CGFloat) {
-        guard let engine else { return }
-        pinchResidual += spanDelta * 2.8
-        let stepThreshold: CGFloat = 34.0
-        guard abs(pinchResidual) >= stepThreshold else { return }
-
-        let x = UInt16(clamping: Int(remotePosition.x))
-        let y = UInt16(clamping: Int(remotePosition.y))
-        while abs(pinchResidual) >= stepThreshold {
-            let zoomIn = pinchResidual > 0
-            pinchResidual -= zoomIn ? stepThreshold : -stepThreshold
-            engine.sendScroll(delta: zoomIn ? 120 : -120, horizontal: false, x: x, y: y)
-        }
     }
 
     public func scroll(delta: CGPoint) {

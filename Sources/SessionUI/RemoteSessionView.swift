@@ -197,6 +197,7 @@ public struct RemoteSessionView: View {
                     MetalViewportView(
                         camera: session.camera,
                         pointer: session.pointer,
+                        keyboard: session.keyboard,
                         frameBridge: session.frameCoordinator
                     )
 
@@ -223,7 +224,7 @@ public struct RemoteSessionView: View {
     }
 
     private var connectionStatusOverlay: some View {
-        let isInitialConnecting = !session.isReconnecting && session.reconnectAttempt == 0 && session.statusMessage.contains("正在连接")
+        let isInitialConnecting = !session.isReconnecting && session.reconnectAttempt == 0 && session.isConnecting
         let isFailed = !session.isReconnecting && !isInitialConnecting
         let badgeColor: Color = isFailed ? .red : (session.isReconnecting ? .orange : .cyan)
         let statusLines = session.statusMessage
@@ -296,7 +297,7 @@ public struct RemoteSessionView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.system(size: 13, weight: .semibold))
-                                Text("立即重连")
+                                Text(L10n.t(zh: "立即重连", en: "Reconnect Now", ja: "今すぐ再接続", ko: "지금 재연결"))
                                     .font(.subheadline.weight(.semibold))
                             }
                             .foregroundStyle(.black)
@@ -311,7 +312,9 @@ public struct RemoteSessionView: View {
                         Button {
                             session.showDebugHUD.toggle()
                         } label: {
-                            Text(session.showDebugHUD ? "隐藏日志" : "查看日志")
+                            Text(session.showDebugHUD
+                                 ? L10n.t(zh: "隐藏日志", en: "Hide Logs", ja: "ログを隠す", ko: "로그 숨기기")
+                                 : L10n.t(zh: "查看日志", en: "View Logs", ja: "ログを見る", ko: "로그 보기"))
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.68))
                         }
@@ -322,7 +325,7 @@ public struct RemoteSessionView: View {
                             .frame(width: 3, height: 3)
 
                         Button(role: .destructive, action: closeSession) {
-                            Text("退出会话")
+                            Text(L10n.t(zh: "退出会话", en: "Close Session", ja: "セッション終了", ko: "세션 종료"))
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(Color.red.opacity(0.88))
                         }
