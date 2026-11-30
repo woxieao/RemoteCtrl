@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Prominent Settings sheet accessible directly from the Home screen.
-/// Features a top-level multilingual Language selector using each language's native word and endonym.
+/// Features a top-level multilingual Language selector using each language's native word and endonym,
+/// plus a visual-swatch DeckTheme classic laptop skin selector.
 public struct AppSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var langStore = AppLanguageStore.shared
