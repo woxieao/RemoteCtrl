@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-29T16:56:48Z",
-      "versionDescription": "fix: restore KeyCap.symbol helper used by SSH accessory layout",
+      "versionDate": "2026-11-30T16:57:27Z",
+      "versionDescription": "fix(keyboard): handle .layerSwitch in KeyboardController.pressKeyCap exhaustive switch",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4093182,
+      "size": 4345183,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "14",
-          "date": "2026-11-29T16:56:48Z",
-          "localizedDescription": "fix: restore KeyCap.symbol helper used by SSH accessory layout",
+          "buildVersion": "17",
+          "date": "2026-11-30T16:57:27Z",
+          "localizedDescription": "fix(keyboard): handle .layerSwitch in KeyboardController.pressKeyCap exhaustive switch",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4093182,
+          "size": 4345183,
           "minOSVersion": "17.0"
         }
       ],
