@@ -92,10 +92,23 @@ public enum InteractionTuning {
 
         /// Stationary hold duration (seconds) in keyboard mode before an unmoved key commits `keyDown`.
         public static let pendingKeyHoldCommitSec: TimeInterval = 0.32
-        /// Delay (seconds) after `keyDown` before key auto-repeat starts.
+        /// Shorter hold duration (seconds) for edge/navigation/delete/enter keys rarely used as cursor-glide starts.
+        public static let fastEdgeKeyHoldCommitSec: TimeInterval = 0.14
+        /// Delay (seconds) after immediate `keyDown` before key auto-repeat starts.
         public static let keyRepeatInitialDelaySec: TimeInterval = 0.36
+        /// Minimum post-hold delay (seconds) before auto-repeat starts after a stationary hold already elapsed.
+        public static let keyRepeatPostHoldDelaySec: TimeInterval = 0.06
         /// Interval (seconds) between subsequent auto-repeat keystrokes.
         public static let keyRepeatIntervalSec: TimeInterval = 0.055
+
+        /// Minimum lift velocity (pt/s) after two-finger scroll to engage smooth inertial coasting.
+        public static let scrollMomentumMinSpeed: Double = 140.0
+        /// Speed floor (pt/s) below which inertial scroll coasts to a clean stop.
+        public static let scrollMomentumStopSpeed: Double = 18.0
+        /// Exponential friction decay rate (1/s) for inertial trackpad scrolling.
+        public static let scrollMomentumDecayRate: Double = 6.2
+        /// Upper clamp (seconds) on frame delta during inertial scroll ticks.
+        public static let scrollMomentumMaxTickDt: TimeInterval = 0.05
 
         /// Base pointer sensitivity multiplier during normal single-finger trackpad movement.
         public static let normalMoveSensitivity: Double = 1.15

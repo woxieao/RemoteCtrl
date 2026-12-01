@@ -52,10 +52,10 @@ public struct DeckOnboardingOverlay: View {
                     .foregroundStyle(.white)
 
                     Text(L10n.t(
-                        zh: "或点击右上角 / 底部按钮随时切换纯触控板与键盘",
-                        en: "Or tap the top-right / bottom button to switch modes",
-                        ja: "右上または下部のボタンでもいつでも切り替え可能",
-                        ko: "오른쪽 상단 또는 하단 버튼으로 언제든 전환 가능"
+                        zh: "或轻点底部中央触控板按键锁定纯触控板 / 切回键盘",
+                        en: "Or tap the bottom center trackpad button to toggle modes",
+                        ja: "下中央のボタンで純トラックパッドとキーボードを切替可能",
+                        ko: "하단 중앙 버튼으로 순수 트랙패드와 키보드를 전환할 수 있습니다"
                     ))
                     .font(.caption2)
                     .foregroundStyle(.white.opacity(0.72))

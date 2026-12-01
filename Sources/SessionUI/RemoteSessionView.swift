@@ -14,6 +14,9 @@ public struct RemoteSessionView: View {
     @State private var session: RemoteSessionController
     @State private var showInputGuide: Bool = false
     @State private var isClosing: Bool = false
+    @AppStorage("decktop.floatingPill.normX") private var pillNormX: Double = 0.5
+    @AppStorage("decktop.floatingPill.normY") private var pillNormY: Double = 0.0
+    @GestureState private var pillDragOffset: CGSize = .zero
     public let onClose: () -> Void
 
     public init(profile: HostProfile, credentials: ConnectionCredentials, onClose: @escaping () -> Void) {
@@ -58,7 +61,10 @@ public struct RemoteSessionView: View {
                     .background(Color.black)
 
                     if !split.isDocked {
-                        minimalFloatingPill(safeInsets: outerProxy.safeAreaInsets)
+                        draggableFloatingPill(
+                            containerSize: outerProxy.size,
+                            safeInsets: outerProxy.safeAreaInsets
+                        )
                     }
                 }
                 .onAppear {
@@ -166,6 +172,35 @@ public struct RemoteSessionView: View {
                             session.receiveRemoteClipboardText(text)
                         }
                     )
+                }
+
+                if session.isGraphical && session.viewportZoomScale > 1.05 {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Button {
+                                session.resetViewport()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(String(format: "%.1f×", session.viewportZoomScale))
+                                        .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                    Image(systemName: "arrow.counterclockwise")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                }
+                                .foregroundStyle(.white.opacity(0.94))
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(.ultraThinMaterial, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.7))
+                                .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 12)
+                            .padding(.bottom, 12)
+                        }
+                    }
+                    .transition(.opacity)
                 }
 
                 if !session.isConnected {
@@ -317,10 +352,30 @@ public struct RemoteSessionView: View {
         }
     }
 
-    // MARK: - Minimal Top Floating Pill
+    // MARK: - Draggable Edge-Snapping Full-Screen Floating Pill
 
-    private func minimalFloatingPill(safeInsets: EdgeInsets) -> some View {
-        HStack(spacing: 8) {
+    private func draggableFloatingPill(containerSize: CGSize, safeInsets: EdgeInsets) -> some View {
+        let approxPillW: CGFloat = session.isGraphical ? 176 : 106
+        let approxPillH: CGFloat = 36
+        let minX = max(12, safeInsets.leading + 8) + approxPillW * 0.5
+        let maxX = max(minX, containerSize.width - max(12, safeInsets.trailing + 8) - approxPillW * 0.5)
+        let minY = max(10, safeInsets.top + 6) + approxPillH * 0.5
+        let maxY = max(minY, containerSize.height - max(18, safeInsets.bottom + 10) - approxPillH * 0.5)
+
+        let baseX = minX + CGFloat(min(max(pillNormX, 0), 1)) * (maxX - minX)
+        let baseY = minY + CGFloat(min(max(pillNormY, 0), 1)) * (maxY - minY)
+
+        let liveX = min(max(baseX + pillDragOffset.width, minX), maxX)
+        let liveY = min(max(baseY + pillDragOffset.height, minY), maxY)
+
+        return HStack(spacing: 8) {
+            VStack(spacing: 2.5) {
+                Circle().fill(Color.white.opacity(0.42)).frame(width: 2.5, height: 2.5)
+                Circle().fill(Color.white.opacity(0.42)).frame(width: 2.5, height: 2.5)
+                Circle().fill(Color.white.opacity(0.42)).frame(width: 2.5, height: 2.5)
+            }
+            .padding(.leading, 2)
+
             if session.isGraphical {
                 pillButton(
                     symbol: session.pointerMode.systemImage,
@@ -362,8 +417,46 @@ public struct RemoteSessionView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 4)
         .background(.ultraThinMaterial.opacity(0.85), in: Capsule())
-        .shadow(color: .black.opacity(0.3), radius: 8, y: 2)
-        .padding(.top, max(8, safeInsets.top + 2))
+        .overlay(Capsule().strokeBorder(Color.white.opacity(0.14), lineWidth: 0.6))
+        .shadow(color: .black.opacity(0.32), radius: 8, y: 2)
+        .position(x: liveX, y: liveY)
+        .gesture(
+            DragGesture(minimumDistance: 8)
+                .updating($pillDragOffset) { value, state, _ in
+                    state = value.translation
+                }
+                .onEnded { value in
+                    let finalX = min(max(baseX + value.translation.width, minX), maxX)
+                    let finalY = min(max(baseY + value.translation.height, minY), maxY)
+                    let spanX = max(1, maxX - minX)
+                    let spanY = max(1, maxY - minY)
+
+                    // Snap to nearest screen edge (top / bottom / left / right) while preserving along-edge offset
+                    let dTop = abs(finalY - minY)
+                    let dBottom = abs(maxY - finalY)
+                    let dLeft = abs(finalX - minX)
+                    let dRight = abs(maxX - finalX)
+                    let minDist = min(min(dTop, dBottom), min(dLeft, dRight))
+
+                    var snappedX = finalX
+                    var snappedY = finalY
+                    if minDist == dTop {
+                        snappedY = minY
+                    } else if minDist == dBottom {
+                        snappedY = maxY
+                    } else if minDist == dLeft {
+                        snappedX = minX
+                    } else {
+                        snappedX = maxX
+                    }
+
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+                        pillNormX = Double((snappedX - minX) / spanX)
+                        pillNormY = Double((snappedY - minY) / spanY)
+                    }
+                    HapticFeedback.modeSwitch()
+                }
+        )
     }
 
     private func pillButton(symbol: String, active: Bool, label: String, action: @escaping () -> Void) -> some View {

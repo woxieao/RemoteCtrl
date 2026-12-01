@@ -53,10 +53,10 @@ public struct InputGuideSheet: View {
                     guideRow(
                         icon: "rectangle.and.hand.point.up.left",
                         color: .teal,
-                        title: L10n.t(zh: "底栏与右上角双路径切换", en: "Bottom Bar & Top-Right Switch"),
+                        title: L10n.t(zh: "底部中央触控板锁与外观切换", en: "Trackpad Lock & Deck Styles"),
                         detail: L10n.t(
-                            zh: "轻点底部正中或顶栏右上角按钮在 100% 键盘与纯触控板间切换；也可一键切换 1:1 iPhone 极简键盘与经典笔记本皮肤",
-                            en: "Tap the bottom center or top-right button to flip between full keyboard and trackpad; switch compact iPhone keyboard or classic laptop themes anytime"
+                            zh: "轻点底部正中按钮在 100% 键盘与纯触控板间切换；右上角「...」菜单可随时切换 65% / iPhone 极简键盘与 6 套 3D 硬件皮肤",
+                            en: "Tap the bottom center button to toggle keyboard vs pure trackpad; open '...' to switch 65%/compact keyboard or 3D hardware skins"
                         )
                     )
                     guideRow(

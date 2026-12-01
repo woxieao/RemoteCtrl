@@ -52,10 +52,6 @@ public final class KeyboardController {
         HapticFeedback.modeSwitch()
     }
 
-    public func toggleDensityMode() {
-        setDensityMode(densityMode == .full65 ? .compactPhone : .full65)
-    }
-
     public func attach(engine: (any RemoteSessionEngine)?) {
         releaseAllKeys()
         self.engine = engine

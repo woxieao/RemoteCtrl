@@ -213,7 +213,8 @@ public final class HardwareMouseButtonBarUIView: UIView {
             centerTopStripe.isHidden = true
         }
 
-        let symName = isTrackpadMode ? "keyboard" : "rectangle.and.hand.point.up.left"
+        // Consistent toggle semantics: always shows the trackpad icon; highlighted accent means Trackpad mode is active
+        let symName = isTrackpadMode ? "rectangle.and.hand.point.up.left.fill" : "rectangle.and.hand.point.up.left"
         let tint: UIColor
         if theme.mouseBarStyle == .suborGamepad {
             tint = isTrackpadMode

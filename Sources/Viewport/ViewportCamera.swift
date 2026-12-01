@@ -32,6 +32,36 @@ public final class ViewportCamera {
         }
     }
 
+    /// Smoothly pushes the zoomed viewport when the trackpad cursor enters the outer `edgeMarginFraction`
+    /// (default 8%) border of the visible window, letting the 120Hz spring follow the cursor naturally.
+    public func followCursorEdgePush(remotePoint: CGPoint, edgeMarginFraction: CGFloat = 0.08) {
+        guard targetScale > 1.05, desktopSize.width > 1, desktopSize.height > 1 else { return }
+        let nx = max(0, min(1, remotePoint.x / desktopSize.width))
+        let ny = max(0, min(1, remotePoint.y / desktopSize.height))
+
+        let halfSpan = min(0.5, 0.5 / max(targetScale, 1.0))
+        let margin = halfSpan * 2.0 * min(max(edgeMarginFraction, 0.02), 0.25)
+
+        var next = targetCenter
+        let minSafeX = targetCenter.x - halfSpan + margin
+        let maxSafeX = targetCenter.x + halfSpan - margin
+        if nx < minSafeX {
+            next.x -= (minSafeX - nx)
+        } else if nx > maxSafeX {
+            next.x += (nx - maxSafeX)
+        }
+
+        let minSafeY = targetCenter.y - halfSpan + margin
+        let maxSafeY = targetCenter.y + halfSpan - margin
+        if ny < minSafeY {
+            next.y -= (minSafeY - ny)
+        } else if ny > maxSafeY {
+            next.y += (ny - maxSafeY)
+        }
+
+        targetCenter = clampedCenter(next, forScale: targetScale)
+    }
+
     public func applyManualPan(deltaNormalized: CGPoint) {
         guard targetScale > 1.01 else { return }
         let next = CGPoint(

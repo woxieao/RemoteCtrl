@@ -7,7 +7,9 @@ import Observation
 @MainActor
 @Observable
 public final class PointerController {
-    public private(set) var mode: PointerInputMode = .trackpadCursor
+    private static let fullscreenModeStorageKey = "decktop.pointer.fullscreenMode"
+
+    public private(set) var mode: PointerInputMode
     /// When the lower keyboard/trackpad deck is open, the upper viewport automatically acts as a direct touchscreen.
     public private(set) var isConsoleDocked: Bool = false
     public private(set) var remotePosition: CGPoint = CGPoint(x: 960, y: 600)
@@ -22,7 +24,7 @@ public final class PointerController {
     }
 
     private weak var engine: (any GraphicalDesktopEngine)?
-    private var activeBehavior: any PointerBehavior = TrackpadPointerBehavior()
+    private var activeBehavior: any PointerBehavior
     private var effectiveViewportBehavior: any PointerBehavior {
         isConsoleDocked ? DirectTouchPointerBehavior() : activeBehavior
     }
@@ -30,7 +32,20 @@ public final class PointerController {
     private var scrollResidualX: CGFloat = 0
     private var scrollResidualY: CGFloat = 0
 
-    public init() {}
+    public init() {
+        let initialMode: PointerInputMode
+        if let saved = UserDefaults.standard.string(forKey: Self.fullscreenModeStorageKey),
+           let parsed = PointerInputMode(rawValue: saved) {
+            initialMode = parsed
+        } else {
+            initialMode = .trackpadCursor
+        }
+        self.mode = initialMode
+        self.activeBehavior = switch initialMode {
+        case .trackpadCursor: TrackpadPointerBehavior()
+        case .directTouch: DirectTouchPointerBehavior()
+        }
+    }
 
     public func attach(engine: (any GraphicalDesktopEngine)?) {
         releaseAllButtons()
@@ -45,6 +60,7 @@ public final class PointerController {
         guard mode != nextMode else { return }
         releaseAllButtons()
         mode = nextMode
+        UserDefaults.standard.set(nextMode.rawValue, forKey: Self.fullscreenModeStorageKey)
         activeBehavior = switch nextMode {
         case .trackpadCursor: TrackpadPointerBehavior()
         case .directTouch: DirectTouchPointerBehavior()

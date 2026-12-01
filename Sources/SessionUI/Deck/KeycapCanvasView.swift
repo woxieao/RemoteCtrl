@@ -10,6 +10,49 @@ final class KeycapCanvasView: UIView {
         let frame: CGRect
     }
 
+    private final class KeycapLoupeView: UIView {
+        private let label = UILabel()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.44
+            layer.shadowRadius = 7
+            layer.shadowOffset = CGSize(width: 0, height: 3)
+            label.textAlignment = .center
+            label.adjustsFontSizeToFitWidth = true
+            label.minimumScaleFactor = 0.72
+            addSubview(label)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            label.frame = bounds.insetBy(dx: 3, dy: 2)
+        }
+
+        func configure(
+            text: String,
+            fill: UIColor,
+            border: UIColor,
+            textColor: UIColor,
+            font: UIFont,
+            cornerRadius: CGFloat
+        ) {
+            backgroundColor = fill
+            layer.cornerRadius = cornerRadius
+            layer.cornerCurve = .continuous
+            layer.borderWidth = 0.9
+            layer.borderColor = border.cgColor
+            label.text = text
+            label.font = font
+            label.textColor = textColor
+        }
+    }
+
     private var currentOS: RemoteKeyboardOS = .windows
     private var densityMode: KeyboardDensityMode = .full65
     private var compactLayer: CompactKeyboardLayer = .alpha
@@ -18,6 +61,7 @@ final class KeycapCanvasView: UIView {
     private var pressedKeyIDs: Set<String> = []
     private var modifierPhases: [ModifierKey: ModifierPhase] = [:]
     private var capsLockOn: Bool = false
+    private var loupeViews: [KeycapLoupeView] = []
 
     private var isShiftActive: Bool {
         (modifierPhases[.shift] ?? .off).isActive
@@ -38,6 +82,7 @@ final class KeycapCanvasView: UIView {
         guard theme.id != next.id else { return }
         theme = next
         setNeedsDisplay()
+        refreshLoupeOverlays()
     }
 
     override init(frame: CGRect) {
@@ -67,6 +112,7 @@ final class KeycapCanvasView: UIView {
         self.capsLockOn = capsLockOn
         recomputeSlots()
         setNeedsDisplay()
+        refreshLoupeOverlays()
     }
 
     func sync(
@@ -101,6 +147,7 @@ final class KeycapCanvasView: UIView {
         }
         if needsRedraw {
             setNeedsDisplay()
+            refreshLoupeOverlays()
         }
         return layoutChanged
     }
@@ -112,16 +159,19 @@ final class KeycapCanvasView: UIView {
         self.modifierPhases = modifierPhases
         self.capsLockOn = capsLockOn
         setNeedsDisplay()
+        refreshLoupeOverlays()
     }
 
     func setKeyPressed(_ keyID: String, pressed: Bool) {
         if pressed {
             if pressedKeyIDs.insert(keyID).inserted {
                 setNeedsDisplay()
+                refreshLoupeOverlays()
             }
         } else {
             if pressedKeyIDs.remove(keyID) != nil {
                 setNeedsDisplay()
+                refreshLoupeOverlays()
             }
         }
     }
@@ -130,12 +180,14 @@ final class KeycapCanvasView: UIView {
         guard !pressedKeyIDs.isEmpty else { return }
         pressedKeyIDs.removeAll()
         setNeedsDisplay()
+        refreshLoupeOverlays()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         recomputeSlots()
         setNeedsDisplay()
+        refreshLoupeOverlays()
     }
 
     func cap(at point: CGPoint) -> KeyCap? {
@@ -284,11 +336,89 @@ final class KeycapCanvasView: UIView {
         }
     }
 
+    // MARK: - Unclipped Fingertip Keycap Loupe Overlays
+
+    private func refreshLoupeOverlays() {
+        guard bounds.width > 20, bounds.height > 20, !pressedKeyIDs.isEmpty else {
+            for view in loupeViews { view.isHidden = true }
+            return
+        }
+
+        let shiftOn = isShiftActive
+        let isCompact = (densityMode == .compactPhone)
+        var specs: [(frame: CGRect, text: String, fill: UIColor, textColor: UIColor, fontSize: CGFloat)] = []
+
+        for slot in slots {
+            let cap = slot.cap
+            guard pressedKeyIDs.contains(cap.id),
+                  cap.role == .character,
+                  cap.key != .space,
+                  cap.id != "k-ios-space",
+                  !cap.label.isEmpty
+            else { continue }
+
+            let modPhase: ModifierPhase = cap.modifier.flatMap { modifierPhases[$0] } ?? .off
+            let colors = resolveKeyColors(for: cap, isPressed: true, modPhase: modPhase)
+
+            let preview: String
+            if !isCompact, isFnActive, let fnLabel = cap.fnLabel {
+                preview = fnLabel
+            } else if !isCompact, shiftOn, let shiftLabel = cap.shiftLabel {
+                preview = shiftLabel
+            } else if cap.isSingleASCIILetter {
+                preview = (shiftOn != capsLockOn) ? cap.label.uppercased() : cap.label.lowercased()
+            } else {
+                preview = cap.label
+            }
+
+            let f = slot.frame
+            let bubbleW: CGFloat = isCompact ? max(f.width + 14, 44) : max(f.width + 10, 34)
+            let bubbleH: CGFloat = isCompact ? max(f.height + 6, 42) : 34
+            let x = max(2, min(bounds.width - bubbleW - 2, f.midX - bubbleW * 0.5))
+            // Allow overflowing cleanly into the top toolbar area above row 0 without leaving the lower deck.
+            let y = max(-34, f.minY - bubbleH - 4)
+            let fontSize: CGFloat = isCompact ? 26.0 : ((preview.count > 1) ? 14.5 : 20.5)
+            specs.append((
+                frame: CGRect(x: x, y: y, width: bubbleW, height: bubbleH),
+                text: preview,
+                fill: colors.fill.adjustedBrightness(by: 0.10),
+                textColor: colors.text,
+                fontSize: fontSize
+            ))
+        }
+
+        while loupeViews.count < specs.count {
+            let v = KeycapLoupeView()
+            addSubview(v)
+            loupeViews.append(v)
+        }
+
+        let radius = max(6.0, theme.keyCornerRadius + 1.2)
+        let border = theme.keyBevelHighlight.uiColor
+        for (idx, view) in loupeViews.enumerated() {
+            if idx < specs.count {
+                let s = specs[idx]
+                view.frame = s.frame
+                view.configure(
+                    text: s.text,
+                    fill: s.fill,
+                    border: border,
+                    textColor: s.textColor,
+                    font: legendFont(size: s.fontSize, weight: .semibold),
+                    cornerRadius: radius
+                )
+                view.isHidden = false
+                bringSubviewToFront(view)
+            } else {
+                view.isHidden = true
+            }
+        }
+    }
+
     // MARK: - Compact 4-Row Phone Keyboard (Themed 3D Hardware Keycaps)
 
     private func drawCompactKeyboard(in ctx: CGContext) {
         let shiftOn = isShiftActive
-        var popups: [(slot: KeySlot, text: String, fill: UIColor, textColor: UIColor)] = []
 
         for slot in slots {
             let cap = slot.cap
@@ -334,9 +464,6 @@ final class KeycapCanvasView: UIView {
                 } else {
                     drawCenteredText(display, in: faceRect, font: legendFont(size: 20.5, weight: .medium), color: colors.text)
                 }
-                if isPressed {
-                    popups.append((slot, display, colors.fill, colors.text))
-                }
             } else if cap.id == "k-ios-space" {
                 drawCenteredText(
                     L10n.t(zh: "空格", en: "space", ja: "スペース", ko: "스페이스"),
@@ -354,38 +481,11 @@ final class KeycapCanvasView: UIView {
             } else {
                 let fontSize: CGFloat = isCharKey ? 19.5 : 14.0
                 drawCenteredText(cap.label, in: faceRect, font: legendFont(size: fontSize, weight: .medium), color: colors.text)
-                if isPressed && isCharKey && cap.id != "k-ios-space" {
-                    popups.append((slot, cap.label, colors.fill, colors.text))
-                }
             }
         }
 
         if theme.showsTrackPointNub {
             drawTexturedTrackPointNub(in: ctx)
-        }
-
-        // Key-press floating preview bubble styled with the active theme
-        for popup in popups {
-            let f = popup.slot.frame
-            let bubbleW = max(f.width + 14, 44)
-            let bubbleH = max(f.height + 8, 46)
-            let bubbleRect = CGRect(
-                x: max(2, min(bounds.width - bubbleW - 2, f.midX - bubbleW * 0.5)),
-                y: f.minY - bubbleH - 4,
-                width: bubbleW,
-                height: bubbleH
-            )
-            ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 8, color: UIColor.black.withAlphaComponent(0.50).cgColor)
-            popup.fill.adjustedBrightness(by: 0.08).setFill()
-            let path = UIBezierPath(roundedRect: bubbleRect, cornerRadius: max(6.0, theme.keyCornerRadius + 1.5))
-            path.fill()
-            theme.keyBevelHighlight.uiColor.setStroke()
-            path.lineWidth = 1.0
-            path.stroke()
-            ctx.restoreGState()
-
-            drawCenteredText(popup.text, in: bubbleRect, font: legendFont(size: 28.0, weight: .semibold), color: popup.textColor)
         }
     }
 

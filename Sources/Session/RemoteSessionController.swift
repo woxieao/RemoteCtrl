@@ -97,6 +97,10 @@ public final class RemoteSessionController {
         frameCoordinator.renderedFPS
     }
 
+    public var viewportZoomScale: CGFloat {
+        camera.targetScale
+    }
+
     public var isTrackpadLocked: Bool {
         deck.isTrackpadLocked
     }
@@ -173,10 +177,6 @@ public final class RemoteSessionController {
 
     public func setKeyboardDensityMode(_ mode: KeyboardDensityMode) {
         keyboard.setDensityMode(mode)
-    }
-
-    public func toggleKeyboardDensityMode() {
-        keyboard.toggleDensityMode()
     }
 
     public func performShortcut(_ shortcut: RemoteShortcut) {

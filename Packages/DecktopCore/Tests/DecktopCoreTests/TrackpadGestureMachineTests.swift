@@ -280,4 +280,129 @@ struct TrackpadGestureMachineTests {
             .keyDown(keyID: "char-j")
         ])
     }
+
+    @Test("Stationary hold commit skips double repeat delay (380ms total instead of 680ms)")
+    func holdCommitEliminatesDoubleRepeatDelay() {
+        let clock = ManualClock(now: 0.0)
+        var machine = TrackpadGestureMachine(enableTrackpadMorph: true, isTrackpadLocked: false)
+
+        _ = machine.began([
+            TouchSample(id: 1, x: 100, y: 100, timestamp: clock.now, keyID: "char-a", isKeyRepeatable: true)
+        ], now: clock.now)
+
+        clock.advance(by: 0.32)
+        let commit = machine.tick(now: clock.now)
+        #expect(commit.contains(.keyDown(keyID: "char-a")))
+
+        clock.advance(by: 0.06)
+        let rep = machine.tick(now: clock.now)
+        #expect(rep == [.keyRepeat(keyID: "char-a")])
+    }
+
+    @Test("Fast edge key (Backspace/Arrow/Enter) commits at 140ms and repeats at 360ms")
+    func fastEdgeKeyCommitsEarlyAndRepeatsCrisply() {
+        let clock = ManualClock(now: 0.0)
+        var machine = TrackpadGestureMachine(enableTrackpadMorph: true, isTrackpadLocked: false)
+
+        _ = machine.began([
+            TouchSample(id: 1, x: 350, y: 80, timestamp: clock.now, keyID: "k-bksp", isKeyRepeatable: true, isFastEdgeKey: true)
+        ], now: clock.now)
+
+        clock.advance(by: 0.14)
+        let commit = machine.tick(now: clock.now)
+        #expect(commit.contains(.keyDown(keyID: "k-bksp")))
+
+        clock.advance(by: 0.22)
+        let rep = machine.tick(now: clock.now)
+        #expect(rep == [.keyRepeat(keyID: "k-bksp")])
+    }
+
+    @Test("Fast two-finger scroll flick coasts with decaying inertia and stops cleanly")
+    func twoFingerFlickCoastsWithMomentum() {
+        let clock = ManualClock(now: 0.0)
+        var machine = TrackpadGestureMachine(enableTrackpadMorph: true, isTrackpadLocked: true)
+
+        _ = machine.began([
+            TouchSample(id: 1, x: 100, y: 100, timestamp: clock.now),
+            TouchSample(id: 2, x: 160, y: 100, timestamp: clock.now)
+        ], now: clock.now)
+        clock.advance(by: 0.02)
+        _ = machine.moved([
+            TouchSample(id: 1, x: 100, y: 120, timestamp: clock.now),
+            TouchSample(id: 2, x: 160, y: 120, timestamp: clock.now)
+        ], now: clock.now)
+        clock.advance(by: 0.02)
+        _ = machine.moved([
+            TouchSample(id: 1, x: 100, y: 160, timestamp: clock.now),
+            TouchSample(id: 2, x: 160, y: 160, timestamp: clock.now)
+        ], now: clock.now)
+        clock.advance(by: 0.01)
+        let lift = machine.ended([
+            TouchSample(id: 1, x: 100, y: 160, timestamp: clock.now),
+            TouchSample(id: 2, x: 160, y: 160, timestamp: clock.now)
+        ], now: clock.now, cancelled: false)
+        #expect(!lift.contains(.resetScroll))
+        #expect(machine.needsPeriodicTick)
+
+        clock.advance(by: 0.016)
+        let firstCoast = machine.tick(now: clock.now)
+        let hasPositiveDy = firstCoast.contains { intent in
+            if case let .scroll(_, dy) = intent { return dy > 0 }
+            return false
+        }
+        #expect(hasPositiveDy)
+
+        var sawReset = false
+        for _ in 0..<30 {
+            clock.advance(by: 0.04)
+            let intents = machine.tick(now: clock.now)
+            if intents.contains(.resetScroll) {
+                sawReset = true
+                break
+            }
+        }
+        #expect(sawReset)
+        #expect(!machine.needsPeriodicTick)
+    }
+
+    @Test("Inertial scroll brakes instantly on modifier press or new finger touch")
+    func scrollMomentumBrakesOnModifierOrTouch() {
+        let clock = ManualClock(now: 0.0)
+        var machine = TrackpadGestureMachine(enableTrackpadMorph: true, isTrackpadLocked: true)
+
+        func triggerFlick() {
+            _ = machine.began([
+                TouchSample(id: 1, x: 100, y: 100, timestamp: clock.now),
+                TouchSample(id: 2, x: 160, y: 100, timestamp: clock.now)
+            ], now: clock.now)
+            clock.advance(by: 0.02)
+            _ = machine.moved([
+                TouchSample(id: 1, x: 100, y: 120, timestamp: clock.now),
+                TouchSample(id: 2, x: 160, y: 120, timestamp: clock.now)
+            ], now: clock.now)
+            clock.advance(by: 0.02)
+            _ = machine.moved([
+                TouchSample(id: 1, x: 100, y: 160, timestamp: clock.now),
+                TouchSample(id: 2, x: 160, y: 160, timestamp: clock.now)
+            ], now: clock.now)
+            clock.advance(by: 0.01)
+            _ = machine.ended([
+                TouchSample(id: 1, x: 100, y: 160, timestamp: clock.now),
+                TouchSample(id: 2, x: 160, y: 160, timestamp: clock.now)
+            ], now: clock.now, cancelled: false)
+        }
+
+        triggerFlick()
+        #expect(machine.needsPeriodicTick)
+        let brakeMod = machine.cancelScrollMomentum()
+        #expect(brakeMod == [.resetScroll])
+        #expect(!machine.needsPeriodicTick)
+
+        clock.advance(by: 0.2)
+        triggerFlick()
+        #expect(machine.needsPeriodicTick)
+        clock.advance(by: 0.01)
+        let brakeTouch = machine.began([TouchSample(id: 9, x: 120, y: 120, timestamp: clock.now)], now: clock.now)
+        #expect(brakeTouch == [.resetScroll])
+    }
 }

@@ -162,25 +162,6 @@ public struct LowerInputDeckView: View {
                         .frame(height: btnH)
                     }
 
-                    Button {
-                        session.toggleKeyboardDensityMode()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: session.keyboardDensityMode == .compactPhone ? "keyboard" : "iphone")
-                                .font(.system(size: spacious ? 11.0 : 10.5, weight: .semibold))
-                            Text(session.keyboardDensityMode == .compactPhone ? "65%" : "iOS")
-                                .font(.system(size: spacious ? 11.0 : 10.5, weight: .semibold))
-                        }
-                        .foregroundStyle(session.keyboardDensityMode == .compactPhone ? Color.white : fg)
-                        .padding(.horizontal, spacious ? 9 : 7)
-                        .frame(height: btnH)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(session.keyboardDensityMode == .compactPhone ? Color.accentColor : pillBg)
-                        )
-                    }
-                    .buttonStyle(.plain)
-
                     ForEach(actions) { action in
                         Button {
                             session.triggerQuickAction(action)
@@ -212,17 +193,6 @@ public struct LowerInputDeckView: View {
 
             HStack(spacing: spacious ? 5 : 4) {
                 if session.isGraphical {
-                    topMicroButton(
-                        symbol: session.isTrackpadLocked ? "keyboard" : "rectangle.and.hand.point.up.left",
-                        active: session.isTrackpadLocked,
-                        label: L10n.t(zh: "切换触控板/键盘", en: "Toggle Trackpad / Keyboard"),
-                        width: btnW,
-                        height: btnH,
-                        iconSize: iconSize
-                    ) {
-                        session.toggleTrackpad()
-                    }
-
                     topMicroButton(
                         symbol: "hand.draw",
                         active: session.isDragLockEnabled,

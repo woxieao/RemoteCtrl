@@ -288,13 +288,34 @@ open class BaseKeyboardLayout: @unchecked Sendable {
 
     // MARK: - Top Bar Quick Actions
 
+    @MainActor
     open func makeQuickActions() -> [KeyboardQuickAction] {
         [
-            KeyboardQuickAction(title: "复制", symbolName: "doc.on.doc", shortcut: .copy),
-            KeyboardQuickAction(title: "粘贴", symbolName: "doc.on.clipboard", shortcut: .paste),
-            KeyboardQuickAction(title: "撤销", symbolName: "arrow.uturn.backward", shortcut: .undo),
-            KeyboardQuickAction(title: "切窗口", symbolName: "rectangle.on.rectangle", shortcut: .quickWindowSwitch),
-            KeyboardQuickAction(title: "桌面", symbolName: "macwindow", shortcut: .showDesktop)
+            KeyboardQuickAction(
+                title: L10n.t(zh: "复制", en: "Copy", ja: "コピー", ko: "복사"),
+                symbolName: "doc.on.doc",
+                shortcut: .copy
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "粘贴", en: "Paste", ja: "ペースト", ko: "붙여넣기"),
+                symbolName: "doc.on.clipboard",
+                shortcut: .paste
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "撤销", en: "Undo", ja: "取り消す", ko: "실행 취소"),
+                symbolName: "arrow.uturn.backward",
+                shortcut: .undo
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "切窗口", en: "Switch", ja: "切替", ko: "창 전환"),
+                symbolName: "rectangle.on.rectangle",
+                shortcut: .quickWindowSwitch
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "桌面", en: "Desktop", ja: "デスクトップ", ko: "바탕화면"),
+                symbolName: "macwindow",
+                shortcut: .showDesktop
+            )
         ]
     }
 }
@@ -321,13 +342,34 @@ final class MacOSKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
         ])
     }
 
+    @MainActor
     override func makeQuickActions() -> [KeyboardQuickAction] {
         [
-            KeyboardQuickAction(title: "拷贝", symbolName: "doc.on.doc", shortcut: .copy),
-            KeyboardQuickAction(title: "粘贴", symbolName: "doc.on.clipboard", shortcut: .paste),
-            KeyboardQuickAction(title: "撤销", symbolName: "arrow.uturn.backward", shortcut: .undo),
-            KeyboardQuickAction(title: "切应用", symbolName: "rectangle.on.rectangle", shortcut: .quickWindowSwitch),
-            KeyboardQuickAction(title: "聚焦", symbolName: "magnifyingglass", shortcut: .spotlight)
+            KeyboardQuickAction(
+                title: L10n.t(zh: "拷贝", en: "Copy", ja: "コピー", ko: "복사"),
+                symbolName: "doc.on.doc",
+                shortcut: .copy
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "粘贴", en: "Paste", ja: "ペースト", ko: "붙여넣기"),
+                symbolName: "doc.on.clipboard",
+                shortcut: .paste
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "撤销", en: "Undo", ja: "取り消す", ko: "실행 취소"),
+                symbolName: "arrow.uturn.backward",
+                shortcut: .undo
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "切应用", en: "Switch", ja: "切替", ko: "앱 전환"),
+                symbolName: "rectangle.on.rectangle",
+                shortcut: .quickWindowSwitch
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "聚焦", en: "Spotlight", ja: "Spotlight", ko: "Spotlight"),
+                symbolName: "magnifyingglass",
+                shortcut: .spotlight
+            )
         ]
     }
 }
@@ -352,12 +394,29 @@ final class LinuxKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
 final class TerminalKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
     override var osKind: RemoteKeyboardOS { .terminal }
 
+    @MainActor
     override func makeQuickActions() -> [KeyboardQuickAction] {
         [
-            KeyboardQuickAction(title: "中断 ^C", symbolName: "stop.circle", shortcut: .terminalInterrupt),
-            KeyboardQuickAction(title: "清屏 ^L", symbolName: "sparkles", shortcut: .terminalClear),
-            KeyboardQuickAction(title: "退出 ^D", symbolName: "eject", shortcut: .terminalEOF),
-            KeyboardQuickAction(title: "挂起 ^Z", symbolName: "pause.circle", shortcut: .terminalSuspend)
+            KeyboardQuickAction(
+                title: L10n.t(zh: "中断 ^C", en: "Break ^C", ja: "中断 ^C", ko: "중단 ^C"),
+                symbolName: "stop.circle",
+                shortcut: .terminalInterrupt
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "清屏 ^L", en: "Clear ^L", ja: "消去 ^L", ko: "지우기 ^L"),
+                symbolName: "sparkles",
+                shortcut: .terminalClear
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "退出 ^D", en: "EOF ^D", ja: "終了 ^D", ko: "종료 ^D"),
+                symbolName: "eject",
+                shortcut: .terminalEOF
+            ),
+            KeyboardQuickAction(
+                title: L10n.t(zh: "挂起 ^Z", en: "Suspend ^Z", ja: "一時停止 ^Z", ko: "중지 ^Z"),
+                symbolName: "pause.circle",
+                shortcut: .terminalSuspend
+            )
         ]
     }
 }

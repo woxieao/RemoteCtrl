@@ -25,6 +25,7 @@ public struct TouchSample: Hashable, Sendable {
     public let timestamp: TimeInterval
     public let keyID: String?
     public let isKeyRepeatable: Bool
+    public let isFastEdgeKey: Bool
 
     public init(
         id: Int,
@@ -32,7 +33,8 @@ public struct TouchSample: Hashable, Sendable {
         y: Double,
         timestamp: TimeInterval,
         keyID: String? = nil,
-        isKeyRepeatable: Bool = false
+        isKeyRepeatable: Bool = false,
+        isFastEdgeKey: Bool = false
     ) {
         self.id = id
         self.x = x
@@ -40,6 +42,7 @@ public struct TouchSample: Hashable, Sendable {
         self.timestamp = timestamp
         self.keyID = keyID
         self.isKeyRepeatable = isKeyRepeatable
+        self.isFastEdgeKey = isFastEdgeKey
     }
 }
 
@@ -140,6 +143,10 @@ public struct TrackpadGestureMachine: Sendable {
     private var initialPinchSpan: Double = 0
     private var lastPinchSpan: Double = 0
     private var scrollStartTime: TimeInterval = 0
+    private var lastScrollTime: TimeInterval = 0
+    private var scrollVelocity: Point = .zero
+    private var momentumVelocity: Point = .zero
+    private var lastMomentumTickTime: TimeInterval = 0
     private var threeFingerStartCentroid: Point = .zero
     private var threeFingerSwitchLastX: Double = 0
     private var pendingTrackpadMaxTouches: Int = 0
@@ -181,12 +188,19 @@ public struct TrackpadGestureMachine: Sendable {
     }
 
     public var needsPeriodicTick: Bool {
-        if longPressRightClickDeadline != nil || glideAssistHoldDeadline != nil {
+        if longPressRightClickDeadline != nil || glideAssistHoldDeadline != nil || momentumVelocity != .zero {
             return true
         }
         return touches.values.contains {
             $0.pendingHoldCommitTime != nil || $0.nextRepeatTime != nil
         }
+    }
+
+    /// Immediately brakes any active inertial scroll coasting (e.g., when a modifier key is pressed).
+    public mutating func cancelScrollMomentum() -> [TrackpadIntent] {
+        guard momentumVelocity != .zero else { return [] }
+        momentumVelocity = .zero
+        return [.resetScroll]
     }
 
     // MARK: - Configuration & Unified Reset
@@ -207,6 +221,9 @@ public struct TrackpadGestureMachine: Sendable {
         self.hasActiveModifierTouch = hasActiveModifierTouch
 
         var intents: [TrackpadIntent] = []
+        if hasActiveModifierTouch || isPhysicalButtonHeld {
+            intents += cancelScrollMomentum()
+        }
         if !enableTrackpadMorph {
             intents += transitionSurface(to: .keyboard, animated: true, haptic: false)
         } else if lockChanged {
@@ -239,7 +256,7 @@ public struct TrackpadGestureMachine: Sendable {
     // MARK: - Touch Events
 
     public mutating func began(_ samples: [TouchSample], now: TimeInterval) -> [TrackpadIntent] {
-        var intents: [TrackpadIntent] = []
+        var intents: [TrackpadIntent] = cancelScrollMomentum()
 
         for sample in samples {
             let loc = Point(x: sample.x, y: sample.y)
@@ -323,7 +340,8 @@ public struct TrackpadGestureMachine: Sendable {
 
             // 6. First regular touch in crisp keyboard mode
             if sample.keyID != nil {
-                tracked.pendingHoldCommitTime = now + T.pendingKeyHoldCommitSec
+                let holdSec = sample.isFastEdgeKey ? T.fastEdgeKeyHoldCommitSec : T.pendingKeyHoldCommitSec
+                tracked.pendingHoldCommitTime = now + holdSec
             }
             insertTouch(tracked)
             session = .pendingDisambiguation
@@ -362,7 +380,7 @@ public struct TrackpadGestureMachine: Sendable {
             return evaluateGlideAssistPending(movedTimestamps: movedTimestamps, now: now)
 
         case .trackpadScroll:
-            return processTwoFingerTrackpadScroll()
+            return processTwoFingerTrackpadScroll(now: now)
 
         case .trackpadLocalZoom:
             return processTwoFingerLocalZoom()
@@ -512,7 +530,15 @@ public struct TrackpadGestureMachine: Sendable {
 
             case .trackpadScroll:
                 if touches.isEmpty {
-                    intents.append(.resetScroll)
+                    let speed = hypot(scrollVelocity.x, scrollVelocity.y)
+                    let recentMove = (now - lastScrollTime) <= 0.12
+                    if !cancelled && recentMove && speed >= T.scrollMomentumMinSpeed && !hasActiveModifierTouch && !isPhysicalButtonHeld {
+                        momentumVelocity = scrollVelocity
+                        lastMomentumTickTime = now
+                    } else {
+                        intents.append(.resetScroll)
+                    }
+                    scrollVelocity = .zero
                     session = .idle
                     intents += finishTemporaryTrackpadIfNeeded()
                 }
@@ -597,6 +623,25 @@ public struct TrackpadGestureMachine: Sendable {
             }
         }
 
+        if momentumVelocity != .zero {
+            let dt = min(T.scrollMomentumMaxTickDt, max(0, now - lastMomentumTickTime))
+            lastMomentumTickTime = now
+            if dt > 0 {
+                let decay = exp(-T.scrollMomentumDecayRate * dt)
+                let avgVx = momentumVelocity.x * (1.0 + decay) * 0.5
+                let avgVy = momentumVelocity.y * (1.0 + decay) * 0.5
+                let dx = avgVx * dt
+                let dy = avgVy * dt
+                momentumVelocity = Point(x: momentumVelocity.x * decay, y: momentumVelocity.y * decay)
+                if hypot(momentumVelocity.x, momentumVelocity.y) < T.scrollMomentumStopSpeed {
+                    momentumVelocity = .zero
+                    intents.append(.resetScroll)
+                } else if abs(dx) > 0.01 || abs(dy) > 0.01 {
+                    intents.append(.scroll(dx: dx, dy: dy))
+                }
+            }
+        }
+
         return intents
     }
 
@@ -632,6 +677,8 @@ public struct TrackpadGestureMachine: Sendable {
                 intents += transitionSurface(to: .trackpad, animated: true, haptic: true)
                 session = .trackpadScroll
                 scrollStartTime = now
+                lastScrollTime = now
+                scrollVelocity = .zero
                 lastScrollCentroid = centroidNow
                 intents.append(.resetScroll)
             }
@@ -790,6 +837,8 @@ public struct TrackpadGestureMachine: Sendable {
                 clearTrackpadDeadlines()
                 session = .trackpadScroll
                 scrollStartTime = now
+                lastScrollTime = now
+                scrollVelocity = .zero
                 lastScrollCentroid = centroidNow
                 return [.resetScroll]
             }
@@ -918,6 +967,8 @@ public struct TrackpadGestureMachine: Sendable {
                 lastScrollCentroid = Self.midpoint(active[0].currentPoint, active[1].currentPoint)
             }
             scrollStartTime = now
+            lastScrollTime = now
+            scrollVelocity = .zero
             intents.append(.resetScroll)
             session = .trackpadScroll
         }
@@ -975,13 +1026,21 @@ public struct TrackpadGestureMachine: Sendable {
         )]
     }
 
-    private mutating func processTwoFingerTrackpadScroll() -> [TrackpadIntent] {
+    private mutating func processTwoFingerTrackpadScroll(now: TimeInterval) -> [TrackpadIntent] {
         let active = orderedTouches
         guard active.count >= 2 else { return [] }
         let centroid = Self.midpoint(active[0].currentPoint, active[1].currentPoint)
         let dx = centroid.x - lastScrollCentroid.x
         let dy = centroid.y - lastScrollCentroid.y
         lastScrollCentroid = centroid
+        let dt = max(0.004, min(0.08, now - lastScrollTime))
+        lastScrollTime = now
+        let instVx = dx / dt
+        let instVy = dy / dt
+        scrollVelocity = Point(
+            x: scrollVelocity.x * 0.45 + instVx * 0.55,
+            y: scrollVelocity.y * 0.45 + instVy * 0.55
+        )
         guard dx != 0 || dy != 0 else { return [] }
         return [.scroll(dx: dx, dy: dy)]
     }
@@ -1024,7 +1083,9 @@ public struct TrackpadGestureMachine: Sendable {
         t.isCommittedKey = true
         t.pendingHoldCommitTime = nil
         if t.isKeyRepeatable && t.keyID != nil {
-            t.nextRepeatTime = now + T.keyRepeatInitialDelaySec
+            let alreadyHeld = max(0, now - t.startTime)
+            let remainingDelay = max(T.keyRepeatPostHoldDelaySec, T.keyRepeatInitialDelaySec - alreadyHeld)
+            t.nextRepeatTime = now + remainingDelay
         }
         touches[id] = t
         guard let keyID = t.keyID else { return [] }
@@ -1068,6 +1129,8 @@ public struct TrackpadGestureMachine: Sendable {
 
     private mutating func cancelActiveTrackpadSession() -> [TrackpadIntent] {
         clearTrackpadDeadlines()
+        scrollVelocity = .zero
+        momentumVelocity = .zero
         var intents: [TrackpadIntent] = []
         switch session {
         case .trackpadMove, .trackpadGlideAssistPending:

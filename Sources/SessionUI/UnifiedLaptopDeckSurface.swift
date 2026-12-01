@@ -239,6 +239,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                         radius: touch.majorRadius
                     )
                     gestureMachine.hasActiveModifierTouch = true
+                    apply(gestureMachine.cancelScrollMomentum(), morphDuration: 0)
                     keycapCanvasView.setKeyPressed(cap.id, pressed: true)
                     keyboard.modifierTouchDown(modifier)
                     updateDisplayLink()
@@ -249,13 +250,17 @@ public final class UnifiedLaptopDeckUIView: UIView {
                 if let cap = hitCap {
                     knownCapsByID[cap.id] = cap
                 }
+                let isFastEdge = hitCap.map {
+                    $0.key == .backspace || $0.key == .delete || $0.key == .enter || $0.role == .navigation
+                } ?? false
                 samples.append(TouchSample(
                     id: Int(bitPattern: rawID),
                     x: Double(loc.x),
                     y: Double(loc.y),
                     timestamp: touch.timestamp,
                     keyID: hitCap?.id,
-                    isKeyRepeatable: hitCap?.repeatable ?? false
+                    isKeyRepeatable: hitCap?.repeatable ?? false,
+                    isFastEdgeKey: isFastEdge
                 ))
             } else {
                 samples.append(TouchSample(
@@ -404,6 +409,7 @@ public final class UnifiedLaptopDeckUIView: UIView {
                     velocity: CGPoint(x: velocityX, y: velocityY),
                     sensitivity: CGFloat(sensitivity)
                 )
+                camera.followCursorEdgePush(remotePoint: pointer.remotePosition)
 
             case .endPan:
                 pointer.endTrackpadPan()
