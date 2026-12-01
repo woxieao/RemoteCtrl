@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-11-30T16:57:27Z",
-      "versionDescription": "fix(keyboard): handle .layerSwitch in KeyboardController.pressKeyCap exhaustive switch",
+      "versionDate": "2026-12-01T02:02:12Z",
+      "versionDescription": "fix(ui): isolate DeckDisplayLinkProxy on MainActor for Swift 6.4 region isolation",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 4345183,
+      "size": 7926023,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "17",
-          "date": "2026-11-30T16:57:27Z",
-          "localizedDescription": "fix(keyboard): handle .layerSwitch in KeyboardController.pressKeyCap exhaustive switch",
+          "buildVersion": "20",
+          "date": "2026-12-01T02:02:12Z",
+          "localizedDescription": "fix(ui): isolate DeckDisplayLinkProxy on MainActor for Swift 6.4 region isolation",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 4345183,
+          "size": 7926023,
           "minOSVersion": "17.0"
         }
       ],
