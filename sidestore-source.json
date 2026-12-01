@@ -18,18 +18,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-12-01T16:18:59Z",
-      "versionDescription": "ci: merge unit-tests and build-ipa into single job",
+      "versionDate": "2026-12-01T16:34:25Z",
+      "versionDescription": "feat(input): auto-enable direct touch on upper viewport while lower keyboard/trackpad deck is docked",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 7961757,
+      "size": 7983658,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "23",
-          "date": "2026-12-01T16:18:59Z",
-          "localizedDescription": "ci: merge unit-tests and build-ipa into single job",
+          "buildVersion": "25",
+          "date": "2026-12-01T16:34:25Z",
+          "localizedDescription": "feat(input): auto-enable direct touch on upper viewport while lower keyboard/trackpad deck is docked",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 7961757,
+          "size": 7983658,
           "minOSVersion": "17.0"
         }
       ],
