@@ -9,9 +9,9 @@ Windows 本地开发 (step-by-step-dev + TaskFlow)
   └─▶ 本地 git commit（经确认后）
         └─▶ git pull --rebase github master（吸收上次 CI bot 提交）
               └─▶ git push github master（触发 build-ipa.yml）
-                    └─▶ GitHub Actions (xcode-27, 约 3–5 分钟)
-                          ├─ Job 1 [unit-tests]: swift test --package-path Packages/DecktopCore（单测不过不出包）
-                          └─ Job 2 [build-ipa, needs: unit-tests]:
+                    └─▶ GitHub Actions (xcode-27 单 Job 一次排队，约 4–6 分钟)
+                          └─ Job [build-ipa]:
+                                ├─ swift test --package-path Packages/DecktopCore（单测门禁，不过不出包）
                                 ├─ 下载缓存 FreeRDP / OpenSSL XCFrameworks (freerdp-3.33.1)
                                 ├─ xcodegen generate + xcodebuild (-skipPackagePluginValidation) 无签名编译 arm64
                                 └─ 打包上传 Release v0.1.0/DuoRDP-unsigned.ipa
@@ -38,7 +38,7 @@ Windows 本地开发 (step-by-step-dev + TaskFlow)
      ```bash
      swift test --package-path Packages/DecktopCore
      ```
-   - Windows 本机无 Swift 工具链时，推送后由 GitHub Actions 的 `unit-tests` job 先跑全量单测，`build-ipa` 通过 `needs: unit-tests` 强制门禁。
+   - Windows 本机无 Swift 工具链时，推送后由 GitHub Actions 的 `build-ipa` 单 Job 最先执行全量单测门禁，单测通过后直接在同一台机器继续编译出包（避免拆双 Job 二次排队）。
 3. **工程文件与 SPM 插件维护**：
    - `Sources/` 下增删 `.swift` 文件无需手改 `.xcodeproj`，云端由 `xcodegen generate` 根据 `project.yml` 自动生成。
    - 新增系统框架、SPM 包依赖（如 `SwiftNIOSSH`、`SwiftTerm`）、本地化资源或编译宏时，同步更新 `project.yml` 与 `Resources/Info.plist`。
