@@ -18,6 +18,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ipa:
     runs-on: xcode-27
@@ -37,9 +41,20 @@ jobs:
         run: swift test --package-path Packages/DecktopCore
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
+        run: command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+
+      - name: Cache FreeRDP XCFrameworks
+        id: cache-freerdp
+        uses: actions/cache@v4
+        with:
+          path: Vendor/Frameworks
+          key: ${{ runner.os }}-freerdp-${{ inputs.freerdp_release_tag || 'freerdp-3.33.1' }}
 
       - name: Download cached FreeRDP XCFrameworks
+        if: steps.cache-freerdp.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.freerdp_release_tag || 'freerdp-3.33.1' }}
@@ -49,6 +64,14 @@ jobs:
           unzip -q Vendor/Frameworks/FreeRDP-iOS-XCFrameworks.zip -d Vendor/Frameworks
           rm -f Vendor/Frameworks/FreeRDP-iOS-XCFrameworks.zip
           ls -la Vendor/Frameworks
+
+      - name: Cache SwiftPM source packages
+        uses: actions/cache@v4
+        with:
+          path: build/DerivedData/SourcePackages
+          key: ${{ runner.os }}-spm-${{ hashFiles('project.yml', 'Packages/DecktopCore/Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-spm-
 
       - name: Generate Xcode project via XcodeGen
         run: |

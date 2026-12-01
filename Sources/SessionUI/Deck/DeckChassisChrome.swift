@@ -36,17 +36,16 @@ struct DeckChassisBackdrop: View {
                 VStack(spacing: 0) {
                     LinearGradient(
                         colors: [
-                            Color.white.opacity(0.28),
-                            Color.clear
+                            Color.white.opacity(0.32),
+                            Color.clear,
+                            Color.black.opacity(0.10)
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 14)
-                    Spacer()
                     Rectangle()
-                        .fill(Color(red: 0.62, green: 0.12, blue: 0.14).opacity(0.22))
-                        .frame(height: 2)
+                        .fill(Color(red: 0.96, green: 0.56, blue: 0.06).opacity(0.28))
+                        .frame(height: 1.5)
                 }
 
             case .ibmModelM:
@@ -109,6 +108,7 @@ struct DeckChassisBackdrop: View {
 struct DeckHardwareBezelHeader: View {
     let theme: DeckTheme
     let capsLockOn: Bool
+    @State private var isGameCartridge: Bool = false
 
     var body: some View {
         switch theme.chassisOrnament {
@@ -207,81 +207,163 @@ struct DeckHardwareBezelHeader: View {
         .frame(height: 17)
     }
 
-    // MARK: - 3. Subor SB-2000 Famicom Learning Computer Header
+    // MARK: - 3. Subor SB-486D Learning Computer Header (Black 60-Pin Slot + Protruding Orange-Yellow Cartridge)
 
     private var suborHeader: some View {
-        HStack(spacing: 8) {
-            // Iconic Famicom slanted cooling vents
-            HStack(spacing: 2.5) {
-                ForEach(0..<7, id: \.self) { _ in
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.black.opacity(0.45))
-                        .frame(width: 2.5, height: 10)
-                        .rotationEffect(.degrees(16))
+        HStack(spacing: 6) {
+            // Left: Classic 90s red-blue "小霸王 SB-486D" printed badge + cooling slots
+            VStack(alignment: .leading, spacing: 1.5) {
+                HStack(spacing: 3) {
+                    Text("小霸王")
+                        .font(.system(size: 9.5, weight: .black))
+                        .foregroundStyle(Color(red: 0.84, green: 0.12, blue: 0.10))
+                    Text("SB-486D")
+                        .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.08, green: 0.28, blue: 0.66))
+                }
+                HStack(spacing: 2) {
+                    ForEach(0..<8, id: \.self) { _ in
+                        RoundedRectangle(cornerRadius: 0.8)
+                            .fill(Color.black.opacity(0.32))
+                            .frame(width: 4.5, height: 2.0)
+                    }
                 }
             }
             .padding(.leading, 4)
 
             Spacer(minLength: 4)
 
-            // Iconic gold-on-burgundy Subor SB-2000 nameplate
-            HStack(spacing: 5) {
-                Text("小霸王")
-                    .font(.system(size: 10, weight: .black))
-                    .foregroundStyle(Color(red: 1.0, green: 0.88, blue: 0.45))
-                Text("SUBOR · SB-2000")
-                    .font(.system(size: 8.5, weight: .heavy, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(Color(red: 1.0, green: 0.94, blue: 0.78))
+            // Center: Iconic dark 60-pin cartridge slot with protruding bright ORANGE-YELLOW cartridge (tap to swap Study <-> 64-in-1!)
+            Button {
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.72)) {
+                    isGameCartridge.toggle()
+                }
+                HapticFeedback.modeSwitch()
+            } label: {
+                ZStack(alignment: .bottom) {
+                    // Recessed dark 60-pin cartridge well lip
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(red: 0.12, green: 0.12, blue: 0.13))
+                        .frame(width: 146, height: 11)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(Color.white.opacity(0.35), lineWidth: 0.7)
+                        )
+
+                    // Protruding chunky 3D bright ORANGE-YELLOW Famicom cartridge ("黄卡")
+                    HStack(spacing: 4) {
+                        // Left horizontal grip ridges
+                        VStack(spacing: 2) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                Capsule()
+                                    .fill(Color(red: 0.76, green: 0.36, blue: 0.0).opacity(0.65))
+                                    .frame(width: 14, height: 1.4)
+                            }
+                        }
+
+                        // Glossy retro cartridge sticker (toggles Study Card 4.0 <-> 64-in-1 Contra!)
+                        HStack(spacing: 3) {
+                            Text(isGameCartridge ? "64合1" : "学习卡")
+                                .font(.system(size: 8.5, weight: .black))
+                                .foregroundStyle(isGameCartridge ? Color(red: 1.0, green: 0.94, blue: 0.36) : .white)
+                            Text(isGameCartridge ? "魂斗罗" : "4.0")
+                                .font(.system(size: 7.5, weight: .heavy, design: .monospaced))
+                                .foregroundStyle(isGameCartridge ? .white : Color(red: 1.0, green: 0.92, blue: 0.45))
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2.5)
+                        .background(
+                            LinearGradient(
+                                colors: isGameCartridge
+                                    ? [Color(red: 0.86, green: 0.14, blue: 0.10), Color(red: 0.66, green: 0.08, blue: 0.08)]
+                                    : [Color(red: 0.08, green: 0.36, blue: 0.80), Color(red: 0.05, green: 0.24, blue: 0.62)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            ),
+                            in: RoundedRectangle(cornerRadius: 2.5)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .strokeBorder(Color.white.opacity(0.60), lineWidth: 0.6)
+                        )
+
+                        // Right horizontal grip ridges
+                        VStack(spacing: 2) {
+                            ForEach(0..<4, id: \.self) { _ in
+                                Capsule()
+                                    .fill(Color(red: 0.76, green: 0.36, blue: 0.0).opacity(0.65))
+                                    .frame(width: 14, height: 1.4)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(width: 136, height: 23)
+                    .background(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 1.0, green: 0.74, blue: 0.14), // Bright sunlit orange-yellow top
+                                Color(red: 0.98, green: 0.58, blue: 0.05), // Iconic Famicom yellow-orange body
+                                Color(red: 0.86, green: 0.44, blue: 0.02)  // Deep molded lower edge entering slot
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        ),
+                        in: UnevenRoundedRectangle(
+                            topLeadingRadius: 5,
+                            bottomLeadingRadius: 2,
+                            bottomTrailingRadius: 2,
+                            topTrailingRadius: 5,
+                            style: .continuous
+                        )
+                    )
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 5,
+                            bottomLeadingRadius: 2,
+                            bottomTrailingRadius: 2,
+                            topTrailingRadius: 5,
+                            style: .continuous
+                        )
+                        .strokeBorder(Color(red: 1.0, green: 0.90, blue: 0.50).opacity(0.85), lineWidth: 0.9)
+                    )
+                    .shadow(color: Color.black.opacity(0.38), radius: 2.5, y: 1.5)
+                    .offset(y: -3)
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 1.5)
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.48, green: 0.07, blue: 0.09), Color(red: 0.64, green: 0.11, blue: 0.13)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                ),
-                in: RoundedRectangle(cornerRadius: 3)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 3)
-                    .strokeBorder(Color(red: 0.92, green: 0.74, blue: 0.28).opacity(0.85), lineWidth: 0.8)
-            )
+            .buttonStyle(.plain)
 
             Spacer(minLength: 4)
 
-            // Glowing red Famicom POWER LED
-            HStack(spacing: 4) {
-                Text("POWER")
-                    .font(.system(size: 7, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.72))
+            // Right: Classic square red POWER + gray RESET switches + glowing red LED
+            HStack(spacing: 5) {
+                VStack(spacing: 1) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color(red: 0.70, green: 0.69, blue: 0.66))
+                        .frame(width: 11, height: 6.5)
+                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.32), lineWidth: 0.6))
+                    Text("RST")
+                        .font(.system(size: 5.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color.black.opacity(0.52))
+                }
+                VStack(spacing: 1) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Color(red: 0.86, green: 0.14, blue: 0.12))
+                        .frame(width: 11, height: 6.5)
+                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.32), lineWidth: 0.6))
+                    Text("PWR")
+                        .font(.system(size: 5.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(Color(red: 0.76, green: 0.12, blue: 0.10))
+                }
                 Circle()
-                    .fill(Color(red: 1.0, green: 0.22, blue: 0.16))
+                    .fill(Color(red: 1.0, green: 0.18, blue: 0.12))
                     .frame(width: 5.5, height: 5.5)
                     .overlay(Circle().stroke(Color.white.opacity(0.65), lineWidth: 0.6))
-                    .shadow(color: Color.red.opacity(0.95), radius: 3)
+                    .shadow(color: Color.red.opacity(0.90), radius: 2.5)
             }
             .padding(.trailing, 4)
         }
-        .padding(.horizontal, 6)
-        .frame(height: 19)
-        .background(
-            LinearGradient(
-                colors: [
-                    Color(red: 0.68, green: 0.12, blue: 0.14),
-                    Color(red: 0.54, green: 0.08, blue: 0.10)
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: RoundedRectangle(cornerRadius: 5, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 5, style: .continuous)
-                .strokeBorder(Color(red: 0.90, green: 0.72, blue: 0.26).opacity(0.70), lineWidth: 0.8)
-        )
         .padding(.horizontal, 4)
+        .frame(height: 29)
     }
 
     // MARK: - 4. IBM Model M Mechanical Header

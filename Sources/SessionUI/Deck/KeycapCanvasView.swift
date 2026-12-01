@@ -328,7 +328,12 @@ final class KeycapCanvasView: UIView {
             } else if cap.isSingleASCIILetter {
                 let uppercase = (shiftOn != capsLockOn)
                 let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
-                drawCenteredText(display, in: faceRect, font: legendFont(size: 20.5, weight: .medium), color: colors.text)
+                if theme.showsWubiRadicals, let wubi = Self.wubiRadical(for: cap.label) {
+                    drawCenteredText(display, in: faceRect.offsetBy(dx: -3.5, dy: -2.0), font: legendFont(size: 18.0, weight: .semibold), color: colors.text)
+                    drawBottomRightSubText(wubi, in: faceRect, fontSize: 9.0, color: UIColor(red: 0.08, green: 0.30, blue: 0.68, alpha: 0.88))
+                } else {
+                    drawCenteredText(display, in: faceRect, font: legendFont(size: 20.5, weight: .medium), color: colors.text)
+                }
                 if isPressed {
                     popups.append((slot, display, colors.fill, colors.text))
                 }
@@ -934,8 +939,14 @@ final class KeycapCanvasView: UIView {
         if cap.isSingleASCIILetter {
             let uppercase = (shiftActive != capsLockOn)
             let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
-            let font = legendFont(size: uppercase ? 15.5 : 15.0, weight: uppercase ? .semibold : .medium)
-            drawCenteredText(display, in: frame, font: font, color: primaryColor)
+            if theme.showsWubiRadicals, let wubi = Self.wubiRadical(for: cap.label) {
+                let font = legendFont(size: 13.5, weight: .semibold)
+                drawCenteredText(display, in: frame.offsetBy(dx: -3.0, dy: -2.5), font: font, color: primaryColor)
+                drawBottomRightSubText(wubi, in: frame, fontSize: 8.5, color: UIColor(red: 0.08, green: 0.30, blue: 0.68, alpha: 0.90))
+            } else {
+                let font = legendFont(size: uppercase ? 15.5 : 15.0, weight: uppercase ? .semibold : .medium)
+                drawCenteredText(display, in: frame, font: font, color: primaryColor)
+            }
             return
         }
 
@@ -954,6 +965,38 @@ final class KeycapCanvasView: UIView {
         let fontSize: CGFloat = (cap.role == .character) ? 15.0 : 11.2
         let weight: UIFont.Weight = (cap.role == .character) ? .medium : .semibold
         drawCenteredText(cap.label, in: frame, font: legendFont(size: fontSize, weight: weight), color: primaryColor)
+    }
+
+    private static func wubiRadical(for label: String) -> String? {
+        switch label.lowercased() {
+        case "q": "金"
+        case "w": "人"
+        case "e": "月"
+        case "r": "白"
+        case "t": "禾"
+        case "y": "言"
+        case "u": "立"
+        case "i": "水"
+        case "o": "火"
+        case "p": "之"
+        case "a": "工"
+        case "s": "木"
+        case "d": "大"
+        case "f": "土"
+        case "g": "王"
+        case "h": "目"
+        case "j": "日"
+        case "k": "口"
+        case "l": "田"
+        case "z": "键"
+        case "x": "纟"
+        case "c": "又"
+        case "v": "女"
+        case "b": "子"
+        case "n": "已"
+        case "m": "山"
+        default: nil
+        }
     }
 
     private func drawBottomRightSubText(_ text: String, in frame: CGRect, fontSize: CGFloat, color: UIColor) {

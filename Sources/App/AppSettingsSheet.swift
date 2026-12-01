@@ -179,15 +179,37 @@ public struct AppSettingsSheet: View {
                 // Iconic top bezel strip per machine
                 switch preset.chassisOrnament {
                 case .suborFamicom:
-                    HStack(spacing: 2) {
-                        Capsule().fill(Color(red: 1.0, green: 0.88, blue: 0.45)).frame(width: 18, height: 2.5)
-                        Spacer()
-                        Circle().fill(Color.red).frame(width: 3.5, height: 3.5)
+                    ZStack(alignment: .bottom) {
+                        HStack(spacing: 2) {
+                            Rectangle().fill(Color(red: 0.84, green: 0.12, blue: 0.10)).frame(width: 7, height: 2.5)
+                            Spacer()
+                            Circle().fill(Color.red).frame(width: 3, height: 3)
+                        }
+                        .padding(.horizontal, 3)
+
+                        // Dark 60-pin slot + bright ORANGE-YELLOW protruding cartridge
+                        ZStack(alignment: .bottom) {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(Color.black.opacity(0.85))
+                                .frame(width: 26, height: 3.5)
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [Color(red: 1.0, green: 0.74, blue: 0.14), Color(red: 0.96, green: 0.54, blue: 0.04)],
+                                        startPoint: .top,
+                                        endPoint: .bottom
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 1)
+                                        .fill(Color(red: 0.08, green: 0.36, blue: 0.80))
+                                        .frame(width: 11, height: 4)
+                                )
+                                .frame(width: 22, height: 7.5)
+                                .offset(y: -1.5)
+                        }
                     }
-                    .padding(.horizontal, 4)
-                    .frame(height: 6)
-                    .background(Color(red: 0.64, green: 0.11, blue: 0.13), in: RoundedRectangle(cornerRadius: 2))
-                    .padding(.horizontal, 3)
+                    .frame(height: 8)
 
                 case .ibmModelM:
                     HStack(spacing: 2) {

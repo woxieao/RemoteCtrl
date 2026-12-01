@@ -162,8 +162,8 @@ final class TrackpadPlateView: UIView {
             }
 
         case .suborCartridge:
-            // Famicom burgundy accent stripes + subtle retro pixel grid
-            UIColor(red: 0.66, green: 0.13, blue: 0.15, alpha: 0.09).setStroke()
+            // SB-486D learning screen blue grid + signature orange-yellow cartridge top trim
+            UIColor(red: 0.08, green: 0.30, blue: 0.68, alpha: 0.10).setStroke()
             ctx.setLineWidth(0.6)
             let step: CGFloat = 16.0
             var x = rect.minX + step
@@ -179,9 +179,9 @@ final class TrackpadPlateView: UIView {
                 y += step
             }
             ctx.strokePath()
-            // Top wine-red cartridge trim stripe
-            UIColor(red: 0.66, green: 0.13, blue: 0.15, alpha: 0.85).setFill()
-            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 3.0))
+            // Signature bright orange-yellow cartridge stripe along the top edge
+            UIColor(red: 0.98, green: 0.58, blue: 0.05, alpha: 0.92).setFill()
+            ctx.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: 3.5))
 
         case .macBookGlass:
             // Angled subtle frosted glass specular sheen

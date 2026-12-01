@@ -20,18 +20,17 @@ public struct LowerInputDeckView: View {
         let bridges = session.bridges
 
         GeometryReader { proxy in
+            let theme = themeStore.current
             let totalH = proxy.size.height
             let isSpacious = totalH >= 375
             let topBarHeight: CGFloat = isSpacious ? 44 : 38
-            let bezelHeaderHeight: CGFloat = isSpacious ? 21 : 18
+            let bezelHeaderHeight: CGFloat = (theme.chassisOrnament == .suborFamicom) ? 31 : (isSpacious ? 21 : 18)
             let mouseBarHeight: CGFloat = isSpacious ? 46 : 38
             let bottomClearance: CGFloat = max(isSpacious ? 14 : 10, min(proxy.safeAreaInsets.bottom, 18))
 
             let chromeHeight = topBarHeight + bezelHeaderHeight + (session.isGraphical ? mouseBarHeight + bottomClearance + 10 : bottomClearance)
             let freeSurfaceH = max(150, totalH - chromeHeight)
             let goldenKeyboardH = min(252, freeSurfaceH)
-
-            let theme = themeStore.current
 
             VStack(spacing: 0) {
                 unifiedTopBar(spacious: isSpacious)

@@ -9,15 +9,15 @@ Windows 本地开发 (step-by-step-dev + TaskFlow)
   └─▶ 本地 git commit（经确认后）
         └─▶ git pull --rebase github master（吸收上次 CI bot 提交）
               └─▶ git push github master（触发 build-ipa.yml）
-                    └─▶ GitHub Actions (xcode-27 单 Job 一次排队，约 4–6 分钟)
+                    └─▶ GitHub Actions (xcode-27 单 Job 一次排队 + concurrency 自动取消旧构建，缓存命中约 3–5 分钟)
                           └─ Job [build-ipa]:
                                 ├─ swift test --package-path Packages/DecktopCore（单测门禁，不过不出包）
-                                ├─ 下载缓存 FreeRDP / OpenSSL XCFrameworks (freerdp-3.33.1)
+                                ├─ HOMEBREW_NO_AUTO_UPDATE=1 安装 XcodeGen + 命中 FreeRDP / SPM 缓存
                                 ├─ xcodegen generate + xcodebuild (-skipPackagePluginValidation) 无签名编译 arm64
                                 └─ 打包上传 Release v0.1.0/DuoRDP-unsigned.ipa
-                                      └─▶ 本地收尾：git pull --ff-only github master + 下载并校验 dist/DuoRDP-unsigned.ipa
+                                      └─▶ 本地一键收尾：.\scripts\fetch-ipa.ps1（拉 bot 提交 + 同步 origin + 下载验包）
                                             └─▶ USB 插线 → Sideloadly 点 Start 覆盖安装（约 10 秒，数据保留）
-                                                  └─▶ USB (pymobiledevice3) / 局域网 UDP 实证排查日志
+                                                  └─▶ USB (.\scripts\pull-device-log.ps1) / 局域网 UDP 实证排查日志
 ```
 
 ## 2. 双远程仓库约定
@@ -71,17 +71,49 @@ $py = "C:\Users\Lenovo\AppData\Local\Programs\Python\Python312\python.exe"
 curl.exe -s "https://api.github.com/repos/woxieao/RemoteCtrl/actions/runs?per_page=3" | & $py -c "import sys,json; [print(f'#{r[\"run_number\"]} [{r[\"status\"]}/{r[\"conclusion\"]}] {r[\"id\"]} {r[\"head_commit\"][\"message\"].splitlines()[0]}') for r in json.load(sys.stdin).get('workflow_runs',[])]"
 ```
 
-单测或编译失败时查具体失败步骤（把 `<run_id>` 替换为上面输出的 id）：
+单测或编译失败时查具体失败步骤与 `job_id`（把 `<run_id>` 替换为上面输出的 id）：
 
 ```powershell
-curl.exe -s "https://api.github.com/repos/woxieao/RemoteCtrl/actions/runs/<run_id>/jobs" | & $py -c "import sys,json; [print(j['name'], [(s['name'], s['conclusion']) for s in j['steps'] if s['conclusion']!='success']) for j in json.load(sys.stdin).get('jobs',[])]"
+curl.exe -s "https://api.github.com/repos/woxieao/RemoteCtrl/actions/runs/<run_id>/jobs" | & $py -c "import sys,json; [print(j['name'], j['id'], [(s['name'], s['conclusion']) for s in j['steps'] if s['conclusion']!='success']) for j in json.load(sys.stdin).get('jobs',[])]"
 ```
 
-### 4.3 绿灯后收尾：拉回 Bot 提交 + 下载校验本地 IPA
+拉取失败 Job 的编译报错原文（自动通过 `git credential` 取 token，并在 302 跳转 Azure Blob 时剥离 `Authorization` 头防 `401`）：
 
 ```powershell
-# 1. 拉回 CI 绿灯后 github-actions[bot] 自动推送的 [skip ci] 提交
+$jobId = "<job_id>"
+& $py -c "
+import subprocess, urllib.request, sys
+class NoAuthRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        nr = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if nr and 'Authorization' in nr.headers:
+            del nr.headers['Authorization']
+        return nr
+p = subprocess.run(['git', 'credential', 'fill'], input='protocol=https\nhost=github.com\n\n', text=True, capture_output=True)
+token = next((l.split('=',1)[1].strip() for l in p.stdout.splitlines() if l.startswith('password=')), '')
+opener = urllib.request.build_opener(NoAuthRedirect)
+req = urllib.request.Request(f'https://api.github.com/repos/woxieao/RemoteCtrl/actions/jobs/{sys.argv[1]}/logs', headers={'User-Agent':'Decktop-CI','Authorization':f'Bearer {token}'})
+lines = opener.open(req, timeout=30).read().decode('utf-8', errors='replace').splitlines()
+for i, l in enumerate(lines):
+    if ' error:' in l or 'BUILD FAILED' in l:
+        print('\n'.join(lines[max(0,i-1):min(len(lines),i+4)]), '\n---')
+" $jobId
+```
+
+### 4.3 绿灯后收尾：拉回 Bot 提交 + 同步备份仓 + 下载校验本地 IPA
+
+推荐直接运行一键收尾脚本：
+
+```powershell
+.\scripts\fetch-ipa.ps1
+```
+
+等价手动命令如下：
+
+```powershell
+# 1. 拉回 CI 绿灯后 github-actions[bot] 自动推送的 [skip ci] 提交，并同步阿里云备份仓
 git pull --ff-only github master
+git push origin master
 
 # 2. 下载最新 Release 包到本地 dist/DuoRDP-unsigned.ipa
 New-Item -ItemType Directory -Force -Path dist | Out-Null
@@ -115,14 +147,13 @@ with zipfile.ZipFile(p) as z:
 
 ### 方式 A：USB 拉取沙盒完整会话日志（主力推荐）
 
-本机已安装 `pymobiledevice3`（v11.67.1），插线即可直接拉取 App 沙盒日志：
+本机已安装 `pymobiledevice3`（v11.67.1）。由于 Sideloadly 免费 Apple ID 重签会在 Bundle ID 后拼接 Team 后缀（例如 `com.remotectrl.duordp.788966M582`），直接运行自动匹配前缀的一键脚本即可拉取：
 
 ```powershell
-$pmd = "$env:APPDATA\Python\Python312\Scripts\pymobiledevice3.exe"
-& $pmd apps pull com.remotectrl.duordp Library/Caches/duordp-session.log dist/device-duordp-session-latest.log
+.\scripts\pull-device-log.ps1
 ```
 
-拉取到 `dist/device-duordp-session-latest.log`（`.gitignore` 已忽略）后直接读取做时间线与根因排查。
+拉取到 `dist/device-duordp-session-latest.log`（`.gitignore` 已忽略）后直接读取做时间线与根因排查；遇到跨 App 网络问题时，还可通过 `pymobiledevice3` 的 `OsTraceService` 实时查看手机 `wifid` / `symptomsd` 网卡流量，或用 `HouseArrestService` 读取开启文件共享的对照 App 日志。
 
 ### 方式 B：局域网实时 UDP 日志
 

@@ -22,7 +22,7 @@ public enum DeckThemeID: String, CaseIterable, Identifiable, Sendable {
         case .thinkPadClassic:
             L10n.t(zh: "ThinkPad X220 经典", en: "Classic ThinkPad X220", ja: "ThinkPad X220 クラシック", ko: "클래식 ThinkPad X220")
         case .suborSB2000:
-            L10n.t(zh: "小霸王 SB-2000 学习机", en: "Subor SB-2000 Famicom", ja: "小覇王 SB-2000 学習機", ko: "소패왕 SB-2000 학습기")
+            L10n.t(zh: "小霸王 SB-486D 学习机", en: "Subor SB-486D Computer", ja: "小覇王 SB-486D 学習機", ko: "소패왕 SB-486D 학습기")
         case .windows95Mechanical:
             L10n.t(zh: "IBM Model M 机械", en: "IBM Model M Mechanical", ja: "IBM Model M メカニカル", ko: "IBM Model M 기계식")
         case .macBookUnibody:
@@ -40,7 +40,7 @@ public enum DeckThemeID: String, CaseIterable, Identifiable, Sendable {
         case .thinkPadClassic:
             L10n.t(zh: "猫舌纹立体小红点、经典蓝 Enter、红蓝三键与 ThinkPad 铭牌", en: "Textured red TrackPoint, cobalt Enter, red/blue tri-buttons & badge")
         case .suborSB2000:
-            L10n.t(zh: "红白机酒红饰板、散热格栅、超高梯形红白键帽与 FC 手柄按键条", en: "Famicom crimson bezel, vents, stepped trapezoid caps & A/B gamepad bar")
+            L10n.t(zh: "灰白一体机身、顶部卡槽直插橙黄色黄卡（可点切换）、26 键五笔字根与手柄按键条", en: "90s beige PC body, protruding orange cartridge slot (tap to swap), Wubi radicals & gamepad bar")
         case .windows95Mechanical:
             L10n.t(zh: "厚重四面斜坡高球帽、NUM/CAPS/SCRL 实体绿灯面板与工业灰壳", en: "Deep 3D trapezoid caps, live NUM/CAPS/SCRL green LEDs & pebble gray")
         case .macBookUnibody:
@@ -108,6 +108,7 @@ public struct DeckTheme: Equatable, Sendable {
     public let keyCornerRadius: CGFloat
     public let keyPressTravel: CGFloat
     public let showsTrackPointNub: Bool
+    public let showsWubiRadicals: Bool
 
     // Chassis, Keywell & Top Bar
     public let deckBackground: RGBAColor
@@ -167,6 +168,7 @@ public struct DeckTheme: Equatable, Sendable {
                 keyCornerRadius: 6.5,
                 keyPressTravel: 1.6,
                 showsTrackPointNub: false,
+                showsWubiRadicals: false,
                 deckBackground: RGBAColor(0.068, 0.074, 0.090),
                 keywellFill: RGBAColor(0.025, 0.028, 0.036),
                 keywellBorder: RGBAColor(1, 1, 1, 0.09),
@@ -217,6 +219,7 @@ public struct DeckTheme: Equatable, Sendable {
                 keyCornerRadius: 5.0,
                 keyPressTravel: 1.8,
                 showsTrackPointNub: true,
+                showsWubiRadicals: false,
                 deckBackground: RGBAColor(0.075, 0.077, 0.082),
                 keywellFill: RGBAColor(0.022, 0.023, 0.026),
                 keywellBorder: RGBAColor(1, 1, 1, 0.08),
@@ -264,45 +267,46 @@ public struct DeckTheme: Equatable, Sendable {
                 trackpadStyle: .suborCartridge,
                 mouseBarStyle: .suborGamepad,
                 fontStyle: .famicomBold,
-                keyCornerRadius: 4.5,
+                keyCornerRadius: 4.0,
                 keyPressTravel: 2.2,
                 showsTrackPointNub: false,
-                deckBackground: RGBAColor(0.915, 0.892, 0.835), // Classic Famicom warm ABS cream
-                keywellFill: RGBAColor(0.32, 0.10, 0.11), // Deep Famicom burgundy keywell
-                keywellBorder: RGBAColor(0.55, 0.12, 0.14, 0.65),
-                topBarForeground: RGBAColor(0.24, 0.09, 0.09, 0.92),
-                topBarPillFill: RGBAColor(0.58, 0.12, 0.14, 0.12),
-                topBarDivider: RGBAColor(0.62, 0.12, 0.14, 0.45),
-                charKeyFill: RGBAColor(0.965, 0.950, 0.905), // Cream letter keycaps
-                specialKeyFill: RGBAColor(0.66, 0.13, 0.15), // Iconic Famicom wine-red modifier/function caps!
-                accentKeyFill: RGBAColor(0.76, 0.14, 0.15), // Vivid red Enter / Esc
-                accentKeyText: RGBAColor(1.0, 0.94, 0.72, 0.98), // Gold-cream silkscreen
-                pressedKeyFill: RGBAColor(0.84, 0.78, 0.66),
-                keyBorder: RGBAColor(0.35, 0.24, 0.18, 0.35),
-                keyBevelHighlight: RGBAColor(1.0, 0.99, 0.96, 0.85),
-                keySkirtShadow: RGBAColor(0.58, 0.52, 0.44),
-                keyPrimaryText: RGBAColor(0.16, 0.12, 0.14, 0.94),
-                keySpecialText: RGBAColor(1.0, 0.95, 0.82, 0.96),
-                keyShiftSubText: RGBAColor(0.58, 0.14, 0.16, 0.78),
-                keyFnAccent: RGBAColor(0.82, 0.54, 0.06, 0.96), // Retro gold accent
-                keyLatchedFill: RGBAColor(0.84, 0.56, 0.06, 0.96),
-                keyHoldingFill: RGBAColor(0.92, 0.64, 0.08, 1.0),
-                keyFnLatchedFill: RGBAColor(0.14, 0.34, 0.68, 0.94),
-                keyFnHoldingFill: RGBAColor(0.18, 0.42, 0.80, 1.0),
-                keyHoldingBorder: RGBAColor(1.0, 0.96, 0.78, 0.98),
+                showsWubiRadicals: true,
+                deckBackground: RGBAColor(0.865, 0.855, 0.822), // Authentic 90s SB-486D beige-gray ABS chassis
+                keywellFill: RGBAColor(0.30, 0.29, 0.27), // Dark charcoal recessed switch plate
+                keywellBorder: RGBAColor(0.45, 0.43, 0.39, 0.65),
+                topBarForeground: RGBAColor(0.16, 0.17, 0.20, 0.92),
+                topBarPillFill: RGBAColor(0.08, 0.26, 0.60, 0.09),
+                topBarDivider: RGBAColor(0.96, 0.56, 0.06, 0.48), // Orange cartridge accent divider
+                charKeyFill: RGBAColor(0.955, 0.946, 0.912), // Classic off-white letter caps with Wubi radicals
+                specialKeyFill: RGBAColor(0.755, 0.745, 0.715), // Classic SB-486D cool gray functional keys
+                accentKeyFill: RGBAColor(0.96, 0.56, 0.06), // Signature orange-yellow Esc / Enter accent
+                accentKeyText: RGBAColor(1.0, 0.98, 0.92, 0.98),
+                pressedKeyFill: RGBAColor(0.82, 0.80, 0.75),
+                keyBorder: RGBAColor(0.24, 0.23, 0.20, 0.36),
+                keyBevelHighlight: RGBAColor(1.0, 0.99, 0.96, 0.86),
+                keySkirtShadow: RGBAColor(0.54, 0.52, 0.48),
+                keyPrimaryText: RGBAColor(0.12, 0.13, 0.16, 0.95),
+                keySpecialText: RGBAColor(0.10, 0.22, 0.48, 0.94), // Classic SB-486D blue ink functional legends
+                keyShiftSubText: RGBAColor(0.78, 0.16, 0.14, 0.80), // Vintage red shift sub-legends
+                keyFnAccent: RGBAColor(0.86, 0.46, 0.02, 0.98), // Cartridge amber-orange accent
+                keyLatchedFill: RGBAColor(0.96, 0.56, 0.06, 0.95),
+                keyHoldingFill: RGBAColor(0.98, 0.62, 0.08, 1.0),
+                keyFnLatchedFill: RGBAColor(0.08, 0.34, 0.72, 0.94),
+                keyFnHoldingFill: RGBAColor(0.10, 0.42, 0.84, 1.0),
+                keyHoldingBorder: RGBAColor(1.0, 0.98, 0.88, 0.98),
                 keyActiveText: RGBAColor(1, 1, 1, 1.0),
-                trackpadPlateFill: RGBAColor(0.86, 0.83, 0.76),
-                trackpadBorderIdle: RGBAColor(0.66, 0.13, 0.15, 0.58),
-                trackpadBorderDrag: RGBAColor(0.82, 0.16, 0.16, 0.95),
-                trackpadCenterDot: RGBAColor(0.68, 0.14, 0.15, 0.55),
-                trackpadHintText: RGBAColor(0.36, 0.16, 0.15, 0.58),
-                mouseBarBase: RGBAColor(0.20, 0.19, 0.20), // Black FC controller faceplate recess
-                mouseKeyIdleTop: RGBAColor(0.76, 0.13, 0.15),
-                mouseKeyIdleBottom: RGBAColor(0.54, 0.08, 0.10),
-                mouseKeyPressedTop: RGBAColor(0.46, 0.06, 0.08),
-                mouseKeyPressedBottom: RGBAColor(0.64, 0.10, 0.12),
-                mouseKeyBevelHighlight: RGBAColor(1.0, 0.72, 0.68, 0.45),
-                mouseKeyAccentStrip: RGBAColor(0.86, 0.68, 0.24, 0.95), // FC Gold stripe!
+                trackpadPlateFill: RGBAColor(0.79, 0.78, 0.74),
+                trackpadBorderIdle: RGBAColor(0.94, 0.54, 0.06, 0.58),
+                trackpadBorderDrag: RGBAColor(0.98, 0.58, 0.06, 0.95),
+                trackpadCenterDot: RGBAColor(0.94, 0.52, 0.06, 0.68),
+                trackpadHintText: RGBAColor(0.24, 0.24, 0.22, 0.58),
+                mouseBarBase: RGBAColor(0.18, 0.18, 0.20), // Black Subor gamepad faceplate
+                mouseKeyIdleTop: RGBAColor(0.88, 0.16, 0.14),
+                mouseKeyIdleBottom: RGBAColor(0.66, 0.10, 0.09),
+                mouseKeyPressedTop: RGBAColor(0.56, 0.08, 0.07),
+                mouseKeyPressedBottom: RGBAColor(0.76, 0.13, 0.12),
+                mouseKeyBevelHighlight: RGBAColor(1.0, 0.78, 0.72, 0.52),
+                mouseKeyAccentStrip: RGBAColor(0.98, 0.64, 0.08, 0.95),
                 mouseSeam: RGBAColor(0.08, 0.08, 0.09, 0.90)
             )
 
@@ -317,6 +321,7 @@ public struct DeckTheme: Equatable, Sendable {
                 keyCornerRadius: 3.5,
                 keyPressTravel: 2.2,
                 showsTrackPointNub: false,
+                showsWubiRadicals: false,
                 deckBackground: RGBAColor(0.775, 0.760, 0.728), // Classic IBM Pebble Gray
                 keywellFill: RGBAColor(0.28, 0.27, 0.25),
                 keywellBorder: RGBAColor(0.42, 0.40, 0.37, 0.65),
@@ -367,6 +372,7 @@ public struct DeckTheme: Equatable, Sendable {
                 keyCornerRadius: 5.5,
                 keyPressTravel: 1.4,
                 showsTrackPointNub: false,
+                showsWubiRadicals: false,
                 deckBackground: RGBAColor(0.815, 0.828, 0.848), // CNC Anodized Silver Aluminum
                 keywellFill: RGBAColor(0.042, 0.045, 0.052), // Signature recessed black island keywell
                 keywellBorder: RGBAColor(1, 1, 1, 0.68),
@@ -417,6 +423,7 @@ public struct DeckTheme: Equatable, Sendable {
                 keyCornerRadius: 4.5,
                 keyPressTravel: 2.0,
                 showsTrackPointNub: false,
+                showsWubiRadicals: false,
                 deckBackground: RGBAColor(0.845, 0.815, 0.745), // 1984 Pantone 453 Putty
                 keywellFill: RGBAColor(0.46, 0.43, 0.37),
                 keywellBorder: RGBAColor(0.35, 0.32, 0.27, 0.55),
