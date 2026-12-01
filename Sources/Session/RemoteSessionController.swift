@@ -239,7 +239,9 @@ public final class RemoteSessionController {
     private func applyPostureMutation(_ mutate: () -> Void) {
         let wasDocked = posture.layoutProfile.isConsoleDocked
         mutate()
-        if posture.layoutProfile.isConsoleDocked != wasDocked {
+        let isDocked = posture.layoutProfile.isConsoleDocked
+        pointer.setConsoleDocked(isDocked)
+        if isDocked != wasDocked {
             camera.resetOverview()
         }
     }
@@ -247,6 +249,7 @@ public final class RemoteSessionController {
     private func wireSubcontrollers() {
         camera.desktopSize = CGSize(width: CGFloat(profile.desktopWidth), height: CGFloat(profile.desktopHeight))
         pointer.desktopSize = camera.desktopSize
+        pointer.setConsoleDocked(posture.layoutProfile.isConsoleDocked)
 
         if case let .graphical(graphEngine) = activeEngine {
             pointer.attach(engine: graphEngine)

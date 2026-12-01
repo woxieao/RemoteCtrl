@@ -172,12 +172,12 @@ public struct MetalViewportView: UIViewRepresentable {
             switch gesture.state {
             case .began:
                 lastTapHoldLoc = loc
-                if pointer.mode == .directTouch {
+                if pointer.effectiveViewportMode == .directTouch {
                     pointer.moveCursorAbsolute(to: camera.viewPointToRemote(loc, in: view.bounds.size))
                 }
                 pointer.beginTapHoldDrag()
             case .changed:
-                if pointer.mode == .directTouch {
+                if pointer.effectiveViewportMode == .directTouch {
                     pointer.moveCursorAbsolute(to: camera.viewPointToRemote(loc, in: view.bounds.size))
                 } else {
                     let delta = CGPoint(x: loc.x - lastTapHoldLoc.x, y: loc.y - lastTapHoldLoc.y)

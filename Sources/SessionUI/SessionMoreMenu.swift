@@ -27,15 +27,17 @@ public struct SessionMoreMenu<LabelContent: View>: View {
     public var body: some View {
         Menu {
             if session.isGraphical {
-                Picker(
-                    L10n.t(zh: "视口操作方式", en: "Viewport Mode", ja: "ビューポート操作", ko: "뷰포트 모드"),
-                    selection: Binding(
-                        get: { session.pointerMode },
-                        set: { session.setPointerMode($0) }
-                    )
-                ) {
-                    ForEach(PointerInputMode.allCases) { mode in
-                        Label(mode.displayTitle, systemImage: mode.systemImage).tag(mode)
+                if !session.layoutProfile.isConsoleDocked {
+                    Picker(
+                        L10n.t(zh: "视口操作方式", en: "Viewport Mode", ja: "ビューポート操作", ko: "뷰포트 모드"),
+                        selection: Binding(
+                            get: { session.pointerMode },
+                            set: { session.setPointerMode($0) }
+                        )
+                    ) {
+                        ForEach(PointerInputMode.allCases) { mode in
+                            Label(mode.displayTitle, systemImage: mode.systemImage).tag(mode)
+                        }
                     }
                 }
 

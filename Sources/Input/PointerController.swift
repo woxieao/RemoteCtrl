@@ -8,6 +8,8 @@ import Observation
 @Observable
 public final class PointerController {
     public private(set) var mode: PointerInputMode = .trackpadCursor
+    /// When the lower keyboard/trackpad deck is open, the upper viewport automatically acts as a direct touchscreen.
+    public private(set) var isConsoleDocked: Bool = false
     public private(set) var remotePosition: CGPoint = CGPoint(x: 960, y: 600)
     public private(set) var isLeftButtonHeld: Bool = false
     public private(set) var isRightButtonHeld: Bool = false
@@ -15,8 +17,15 @@ public final class PointerController {
 
     public var desktopSize: CGSize = CGSize(width: 1920, height: 1200)
 
+    public var effectiveViewportMode: PointerInputMode {
+        isConsoleDocked ? .directTouch : mode
+    }
+
     private weak var engine: (any GraphicalDesktopEngine)?
     private var activeBehavior: any PointerBehavior = TrackpadPointerBehavior()
+    private var effectiveViewportBehavior: any PointerBehavior {
+        isConsoleDocked ? DirectTouchPointerBehavior() : activeBehavior
+    }
     private var tapHoldDragActive: Bool = false
     private var scrollResidualX: CGFloat = 0
     private var scrollResidualY: CGFloat = 0
@@ -47,6 +56,12 @@ public final class PointerController {
         setMode(mode == .trackpadCursor ? .directTouch : .trackpadCursor)
     }
 
+    public func setConsoleDocked(_ docked: Bool) {
+        guard isConsoleDocked != docked else { return }
+        releaseAllButtons()
+        isConsoleDocked = docked
+    }
+
     public func toggleDragLock() {
         if dragLockEnabled {
             dragLockEnabled = false
@@ -70,22 +85,22 @@ public final class PointerController {
         tapHoldDragActive = false
     }
 
-    // MARK: - Viewport Gesture Routing (Delegated to Active Strategy)
+    // MARK: - Viewport Gesture Routing (Delegated to Effective Strategy)
 
     public func handleViewportTap(at remotePoint: CGPoint) {
-        activeBehavior.handleViewportTap(at: remotePoint, controller: self)
+        effectiveViewportBehavior.handleViewportTap(at: remotePoint, controller: self)
     }
 
     public func handleViewportTwoFingerTap(at remotePoint: CGPoint) {
-        activeBehavior.handleViewportTwoFingerTap(at: remotePoint, controller: self)
+        effectiveViewportBehavior.handleViewportTwoFingerTap(at: remotePoint, controller: self)
     }
 
     public func handleViewportSinglePanBegan(at remotePoint: CGPoint) {
-        activeBehavior.handleViewportSinglePanBegan(at: remotePoint, controller: self)
+        effectiveViewportBehavior.handleViewportSinglePanBegan(at: remotePoint, controller: self)
     }
 
     public func handleViewportSinglePanChanged(translation: CGPoint, velocity: CGPoint, absoluteRemote: CGPoint) {
-        activeBehavior.handleViewportSinglePanChanged(
+        effectiveViewportBehavior.handleViewportSinglePanChanged(
             translation: translation,
             velocity: velocity,
             absoluteRemote: absoluteRemote,
@@ -94,7 +109,7 @@ public final class PointerController {
     }
 
     public func handleViewportSinglePanEnded() {
-        activeBehavior.handleViewportSinglePanEnded(controller: self)
+        effectiveViewportBehavior.handleViewportSinglePanEnded(controller: self)
     }
 
     // MARK: - Precision Trackpad & Hardware Mouse Buttons
