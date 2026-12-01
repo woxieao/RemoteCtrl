@@ -281,7 +281,7 @@
 - **DecktopCore 全模块可见**：`Sources/App/DecktopCoreExports.swift` 用 `@_exported import DecktopCore`，App 内任何文件无需再写 `import DecktopCore`；包内展示文案一律放 App 侧 extension（`RemoteProtocolKind+UI.swift`、`HostProfile+Display.swift`）。（Todo 2）
 - **单测写法**：可变编码器 / 状态机的调用结果先存进 `let`，再交给 `#expect`；不在 `#expect` 里直接调用 mutating 方法或传 `&` 参数（宏展开会把表达式包进闭包，本机无法编译验证，统一规避）。（Todo 3）
 - **滚轮方向沿用旧行为**：`RemoteInput.scroll` 的符号与旧 `sendScroll` 一致；RFB 水平正值映射到按钮位 `0x20`（X11 按钮 6），与 RDP 水平正值的方向是否一致未核实，本轮不改。（Todo 3）
-- **跨系统修饰键切换与 CADisplayLink 弱代理**：`ModifierKey.meta` 在 `.macOS` 映射 `.leftCommand`（RFB `0xFFE7`）、在 Windows/Linux 映射 `.leftSuper`（RFB `0xFFEB`），`ModifierStateMachine.setOS` 先按切换前的 `os` 释放所有 `wireHeld` 键再改 `os`；UIKit `CADisplayLink` 会强引用 target，统一通过 `weak var owner` 代理类配 `MainActor.assumeIsolated` 驱动 `tick`，Todo 7 触控板 `tick` 沿用同一代理。（Todo 5）
+- **跨系统修饰键切换与 CADisplayLink 弱代理**：`ModifierKey.meta` 在 `.macOS` 映射 `.leftCommand`（RFB `0xFFE7`）、在 Windows/Linux 映射 `.leftSuper`（RFB `0xFFEB`），`ModifierStateMachine.setOS` 先按切换前的 `os` 释放所有 `wireHeld` 键再改 `os`；UIKit `CADisplayLink` 会强引用 target，统一通过 `@MainActor` `NSObject` 弱代理类（`weak var owner` + `@objc func step()`）驱动 `tick`，Todo 7 触控板 `tick` 沿用同一代理。（Todo 5）
 - **状态机时间戳初值用 Optional**：手势状态机里的「上次单击时间」用 `TimeInterval? = nil` 表示尚无历史点击；若用 `0` 作哨兵值，`ManualClock(now: 0)` 在 `t = 0` 的首次按下会误命中 `now - 0 <= 0.28` 双击窗口。（Todo 7）
 - **docs 改动不触发出包**：`build-ipa.yml` 的 `paths-ignore` 包含 `docs/**`，只改 plan 不会触发云编译。
 - **Bundle ID 暂不改名**：`PRODUCT_NAME: DuoRDP`、`com.remotectrl.duordp` 维持现状，见 `docs/dev-workflow.md` 第 7 节；本轮不动品牌命名。
@@ -291,3 +291,4 @@
 ### 踩坑记录
 
 - **浮点时钟累加边界误差**（Todo 5 / 收尾云测）：`ManualClock(now: 5.0)` 连续 `advance(0.35)` + `advance(0.01)` 后 `now - touchDownTime == 0.35999999999999943`，导致精确比较 `>= 0.36` 在边界 tick 未触发落锁 → IEEE-754 双精度小数累加存在 ULP 舍入差 → 与 `ReconcileScheduler` 对齐，状态机 `tick` 到期比较统一容忍 `1e-6` 秒误差（`>= duration - 1e-6`）；❌ 勿再试：对累加后的 `TimeInterval` 做零容差精确阈值比较。
+- **CADisplayLink 弱代理 Region Isolation 报错**（Todo 5 / 收尾云编译）：未标 `@MainActor` 的嵌套代理类在 `nonisolated @objc func step()` 内调 `MainActor.assumeIsolated { owner?.handleDisplayLink() }` 触发 Swift 6.4 `sending 'self' risks causing data races` → 非 `Sendable` 的 `self` 从 `nonisolated` 域跨入 `@MainActor` 闭包违反区域隔离 → 将代理声明为 `@MainActor private final class DeckDisplayLinkProxy: NSObject` 直接在主 actor 上暴露 `@objc func step()`；❌ 勿再试：在非 `Sendable` 非隔离代理的实例方法内用 `MainActor.assumeIsolated` 捕获 `self`。

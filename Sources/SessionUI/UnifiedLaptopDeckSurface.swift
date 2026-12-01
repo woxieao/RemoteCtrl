@@ -76,13 +76,12 @@ public final class UnifiedLaptopDeckUIView: UIView {
         }
     }
 
-    private final class DeckDisplayLinkProxy {
+    @MainActor
+    private final class DeckDisplayLinkProxy: NSObject {
         weak var owner: UnifiedLaptopDeckUIView?
 
         @objc func step() {
-            MainActor.assumeIsolated {
-                owner?.handleDisplayLink()
-            }
+            owner?.handleDisplayLink()
         }
     }
 
