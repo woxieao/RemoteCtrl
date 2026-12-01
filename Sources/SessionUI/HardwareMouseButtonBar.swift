@@ -52,7 +52,7 @@ public struct HardwareMouseButtonBar: UIViewRepresentable {
 @MainActor
 public final class HardwareMouseButtonBarUIView: UIView {
     private enum Segment {
-        case mouse(RemoteMouseButton)
+        case mouse(PointerButton)
         case centerToggle
     }
 
