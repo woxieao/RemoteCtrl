@@ -290,4 +290,4 @@
 
 ### 踩坑记录
 
-（暂无）
+- **浮点时钟累加边界误差**（Todo 5 / 收尾云测）：`ManualClock(now: 5.0)` 连续 `advance(0.35)` + `advance(0.01)` 后 `now - touchDownTime == 0.35999999999999943`，导致精确比较 `>= 0.36` 在边界 tick 未触发落锁 → IEEE-754 双精度小数累加存在 ULP 舍入差 → 与 `ReconcileScheduler` 对齐，状态机 `tick` 到期比较统一容忍 `1e-6` 秒误差（`>= duration - 1e-6`）；❌ 勿再试：对累加后的 `TimeInterval` 做零容差精确阈值比较。

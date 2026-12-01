@@ -545,7 +545,7 @@ public struct TrackpadGestureMachine: Sendable {
     public mutating func tick(now: TimeInterval) -> [TrackpadIntent] {
         var intents: [TrackpadIntent] = []
 
-        if let deadline = longPressRightClickDeadline, now >= deadline {
+        if let deadline = longPressRightClickDeadline, now >= deadline - 1e-6 {
             longPressRightClickDeadline = nil
             if session == .trackpadPendingTap,
                touches.count == 1,
@@ -560,7 +560,7 @@ public struct TrackpadGestureMachine: Sendable {
             }
         }
 
-        if let deadline = glideAssistHoldDeadline, now >= deadline {
+        if let deadline = glideAssistHoldDeadline, now >= deadline - 1e-6 {
             glideAssistHoldDeadline = nil
             if session == .trackpadGlideAssistPending,
                let assistID = assistClickTouchID,
@@ -577,7 +577,7 @@ public struct TrackpadGestureMachine: Sendable {
         if session == .pendingDisambiguation {
             let shouldCommit = orderedTouches.contains { t in
                 guard let commitAt = t.pendingHoldCommitTime else { return false }
-                return now >= commitAt && t.distanceFromStart < T.singleGlideThreshold
+                return now >= commitAt - 1e-6 && t.distanceFromStart < T.singleGlideThreshold
             }
             if shouldCommit {
                 intents += commitAllPendingKeysToTyping(now: now)
@@ -589,7 +589,7 @@ public struct TrackpadGestureMachine: Sendable {
                 guard var t = touches[id],
                       t.isCommittedKey,
                       let repeatAt = t.nextRepeatTime,
-                      now >= repeatAt,
+                      now >= repeatAt - 1e-6,
                       let keyID = t.keyID else { continue }
                 t.nextRepeatTime = now + T.keyRepeatIntervalSec
                 touches[id] = t

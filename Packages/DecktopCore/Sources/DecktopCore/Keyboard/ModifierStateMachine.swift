@@ -135,7 +135,7 @@ public struct ModifierStateMachine: Sendable {
                   !touch.promotedToHold,
                   !touch.promotedToLock,
                   !touch.wasLockedBeforeTouch,
-                  now - touch.touchDownTime >= lockDuration else { continue }
+                  now - touch.touchDownTime >= lockDuration - 1e-6 else { continue }
             touch.promotedToLock = true
             activeTouches[modifier] = touch
             effects += enterWireState(modifier, target: .locked, reason: .locked)
