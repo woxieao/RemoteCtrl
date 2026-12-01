@@ -19,18 +19,18 @@
       "category": "utilities",
       "screenshotURLs": [],
       "version": "0.1.0",
-      "versionDate": "2026-12-01T16:04:17Z",
-      "versionDescription": "fix(build): restore BaseKeyboardLayout.functionKeyOrder and use PointerButton in HardwareMouseButtonBar",
+      "versionDate": "2026-12-01T16:18:59Z",
+      "versionDescription": "ci: merge unit-tests and build-ipa into single job",
       "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-      "size": 7961755,
+      "size": 7961757,
       "versions": [
         {
           "version": "0.1.0",
-          "buildVersion": "22",
-          "date": "2026-12-01T16:04:17Z",
-          "localizedDescription": "fix(build): restore BaseKeyboardLayout.functionKeyOrder and use PointerButton in HardwareMouseButtonBar",
+          "buildVersion": "23",
+          "date": "2026-12-01T16:18:59Z",
+          "localizedDescription": "ci: merge unit-tests and build-ipa into single job",
           "downloadURL": "https://github.com/woxieao/RemoteCtrl/releases/download/v0.1.0/DuoRDP-unsigned.ipa",
-          "size": 7961755,
+          "size": 7961757,
           "minOSVersion": "17.0"
         }
       ],
