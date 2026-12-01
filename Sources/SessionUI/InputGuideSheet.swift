@@ -78,12 +78,12 @@ public struct InputGuideSheet: View {
                         )
                     )
                     guideRow(
-                        icon: "globe",
+                        icon: "character.textbox",
                         color: .secondary,
-                        title: L10n.t(zh: "中英文与系统输入法", en: "IME & System Keyboard"),
+                        title: L10n.t(zh: "远端中英文切换", en: "Remote IME Switching"),
                         detail: L10n.t(
-                            zh: "连点两次 Shift 切换远端中/英；点顶栏地球图标临时唤起 iOS 原生或第三方输入法",
-                            en: "Double-tap Shift to toggle remote IME; tap the globe button in the top bar for the native iOS keyboard"
+                            zh: "按键直接发送物理硬件扫描码，连点两次 Shift（或按远端系统快捷键）直接切换远端电脑输入法",
+                            en: "All keys send real hardware scan codes; double-tap Shift (or use your remote OS shortcut) to switch remote IME"
                         )
                     )
                 }

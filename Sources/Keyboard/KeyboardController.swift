@@ -1,14 +1,13 @@
 import Foundation
 import Observation
 
-/// Coordinates self-drawn hardware keyboard input and the native iOS keyboard + accessory strip,
+/// Coordinates self-drawn hardware keyboard input,
 /// delegating all modifier latch / hold / 360ms-lock transitions to `ModifierStateMachine`.
 @MainActor
 @Observable
 public final class KeyboardController {
     public private(set) var activeOS: RemoteKeyboardOS
     public private(set) var layout: BaseKeyboardLayout
-    public var activeLayer: KeyboardLayer = .primary
     public private(set) var densityMode: KeyboardDensityMode
     public private(set) var compactLayer: CompactKeyboardLayer = .alpha
     public private(set) var modifierPhases: [ModifierKey: ModifierPhase] = [:]
@@ -68,7 +67,6 @@ public final class KeyboardController {
         apply(modifiers.setOS(os))
         activeOS = os
         layout = KeyboardLayoutFactory.make(for: os)
-        activeLayer = .primary
         HapticFeedback.modeSwitch()
     }
 
@@ -236,67 +234,6 @@ public final class KeyboardController {
         return keyCap.key
     }
 
-    // MARK: - Native iOS Keyboard Accessory Bar & Text Commit
-
-    public func pressKeyCap(_ keyCap: KeyCap) {
-        HapticFeedback.keyTap()
-
-        switch keyCap.role {
-        case .fnToggle:
-            activeLayer = (activeLayer == .primary) ? .fn : .primary
-            HapticFeedback.modeSwitch()
-
-        case .layerSwitch:
-            if let target = keyCap.layerTarget {
-                compactLayer = target
-            }
-
-        case .modifier:
-            guard let mod = keyCap.modifier else { return }
-            apply(modifiers.tap(mod))
-
-        case .symbol, .character:
-            guard let text = keyCap.text else { return }
-            commitNativeText(text)
-
-        case .action, .navigation, .capsLock:
-            if keyCap.role == .capsLock {
-                capsLockIndicator.toggle()
-            }
-            guard let key = keyCap.key else { return }
-            let consumed = modifiers.consumeLatched()
-            apply(consumed.effects)
-            sendSingleKey(key, activeModifiers: consumed.latchedKeys)
-        }
-    }
-
-    public func commitNativeText(_ text: String) {
-        guard !text.isEmpty else { return }
-        if modifiers.hasActiveNonShiftModifier, text.count == 1, let ch = text.first {
-            let consumed = modifiers.consumeLatched()
-            apply(consumed.effects)
-            sendCharacterWithModifiers(ch, modifiers: consumed.latchedKeys)
-        } else if modifiers.isActive(.shift), text.count == 1 {
-            let consumed = modifiers.consumeLatched([.shift])
-            apply(consumed.effects)
-            send([.text(text.uppercased())])
-        } else {
-            send([.text(text)])
-        }
-    }
-
-    public func sendBackspace() {
-        let consumed = modifiers.consumeLatched()
-        apply(consumed.effects)
-        sendSingleKey(.backspace, activeModifiers: consumed.latchedKeys)
-    }
-
-    public func sendEnter() {
-        let consumed = modifiers.consumeLatched()
-        apply(consumed.effects)
-        sendSingleKey(.enter, activeModifiers: consumed.latchedKeys)
-    }
-
     public func triggerQuickAction(_ action: KeyboardQuickAction) {
         HapticFeedback.keyTap()
         perform(action.shortcut)
@@ -360,26 +297,5 @@ public final class KeyboardController {
     private func send(_ inputs: [RemoteInput]) {
         guard !inputs.isEmpty else { return }
         engine?.send(inputs)
-    }
-
-    private func sendSingleKey(_ key: LogicalKey, activeModifiers: [LogicalKey]) {
-        let transient = activeModifiers.filter { !modifiers.isWireHeld($0) }
-        var inputs: [RemoteInput] = transient.map { .key($0, down: true) }
-        inputs.append(.key(key, down: true))
-        inputs.append(.key(key, down: false))
-        inputs += transient.reversed().map { .key($0, down: false) }
-        send(inputs)
-    }
-
-    private func sendCharacterWithModifiers(_ char: Character, modifiers transientModifiers: [LogicalKey]) {
-        if let key = LogicalKey(character: char) {
-            sendSingleKey(key, activeModifiers: transientModifiers)
-            return
-        }
-        let transient = transientModifiers.filter { !self.modifiers.isWireHeld($0) }
-        var inputs: [RemoteInput] = transient.map { .key($0, down: true) }
-        inputs.append(.text(String(char)))
-        inputs += transient.reversed().map { .key($0, down: false) }
-        send(inputs)
     }
 }

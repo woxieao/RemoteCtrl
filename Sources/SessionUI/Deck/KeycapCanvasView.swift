@@ -1,6 +1,8 @@
 import UIKit
 
-/// Anodized hardware keycap renderer supporting both 5-row 65% physical layout and compact iOS phone layout.
+/// 3D hardware keycap renderer supporting both 5-row 65% physical layout and 4-row compact phone layout,
+/// with genuine trapezoidal mechanical keycaps, ThinkPad smile-curved dish caps + textured TrackPoint,
+/// CNC recessed chiclet islands, and physical press-down travel.
 @MainActor
 final class KeycapCanvasView: UIView {
     private struct KeySlot {
@@ -25,23 +27,12 @@ final class KeycapCanvasView: UIView {
         (modifierPhases[.fn] ?? .off).isActive
     }
 
-    private let keyGap: CGFloat = 4.0
-    private let rowGap: CGFloat = 4.5
-    private let edgeInsetH: CGFloat = 4.0
-    private let edgeInsetV: CGFloat = 2.0
+    private let keyGap: CGFloat = 3.8
+    private let rowGap: CGFloat = 4.6
+    private let edgeInsetH: CGFloat = 6.0
+    private let edgeInsetV: CGFloat = 5.0
 
     private var theme: DeckTheme = DeckTheme.preset(for: .modernDark)
-
-    private var charIdleColor: UIColor { theme.charKeyFill.uiColor }
-    private var specialIdleColor: UIColor { theme.specialKeyFill.uiColor }
-    private var pressedColor: UIColor { theme.pressedKeyFill.uiColor }
-    private var latchedColor: UIColor { theme.keyLatchedFill.uiColor }
-    private var holdingColor: UIColor { theme.keyHoldingFill.uiColor }
-    private var fnLatchedColor: UIColor { theme.keyFnLatchedFill.uiColor }
-    private var fnHoldingColor: UIColor { theme.keyFnHoldingFill.uiColor }
-    private var holdingBorderColor: UIColor { theme.keyHoldingBorder.uiColor }
-    private var bevelTopColor: UIColor { theme.keyBevelHighlight.uiColor }
-    private var borderColor: UIColor { theme.keyBorder.uiColor }
 
     func applyTheme(_ next: DeckTheme) {
         guard theme.id != next.id else { return }
@@ -169,10 +160,10 @@ final class KeycapCanvasView: UIView {
         slots.removeAll(keepingCapacity: true)
         guard bounds.width > 20, bounds.height > 20, !rows.isEmpty else { return }
 
-        let activeKeyGap: CGFloat = (densityMode == .compactPhone) ? 6.0 : keyGap
-        let activeRowGap: CGFloat = (densityMode == .compactPhone) ? 11.0 : rowGap
-        let activeInsetH: CGFloat = (densityMode == .compactPhone) ? 4.0 : edgeInsetH
-        let activeInsetV: CGFloat = (densityMode == .compactPhone) ? 5.0 : edgeInsetV
+        let activeKeyGap: CGFloat = (densityMode == .compactPhone) ? 5.5 : keyGap
+        let activeRowGap: CGFloat = (densityMode == .compactPhone) ? 9.5 : rowGap
+        let activeInsetH: CGFloat = (densityMode == .compactPhone) ? 6.0 : edgeInsetH
+        let activeInsetV: CGFloat = (densityMode == .compactPhone) ? 6.0 : edgeInsetV
 
         let usableW = bounds.width - activeInsetH * 2
         let totalRowGap = activeRowGap * CGFloat(max(0, rows.count - 1))
@@ -200,183 +191,136 @@ final class KeycapCanvasView: UIView {
         }
     }
 
+    // MARK: - Main Draw Pass
+
     override func draw(_ rect: CGRect) {
-        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        guard let ctx = UIGraphicsGetCurrentContext(), bounds.width > 20, bounds.height > 20 else { return }
+
+        drawRecessedKeywell(in: ctx)
+
         if densityMode == .compactPhone {
-            drawCompactNativeIOSKeyboard(in: ctx)
-            return
+            drawCompactKeyboard(in: ctx)
+        } else {
+            drawFull65Keyboard(in: ctx)
         }
+    }
+
+    private func drawRecessedKeywell(in ctx: CGContext) {
+        let wellRect = bounds.insetBy(dx: 2.0, dy: 1.5)
+        let wellRadius: CGFloat = (theme.keycapGeometry == .steppedTrapezoid) ? 7.0 : 9.0
+        let wellPath = UIBezierPath(roundedRect: wellRect, cornerRadius: wellRadius)
+
+        ctx.saveGState()
+        theme.keywellFill.uiColor.setFill()
+        wellPath.fill()
+
+        // Inner top shadow inside the CNC/molded keywell recess
+        ctx.addPath(wellPath.cgPath)
+        ctx.clip()
+        let shadowColors = [
+            UIColor.black.withAlphaComponent(0.45).cgColor,
+            UIColor.clear.cgColor
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: shadowColors, locations: [0.0, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: wellRect.midX, y: wellRect.minY),
+                end: CGPoint(x: wellRect.midX, y: wellRect.minY + 7.0),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+
+        // Crisp chamfered outer lip
+        theme.keywellBorder.uiColor.setStroke()
+        wellPath.lineWidth = 1.0
+        wellPath.stroke()
+    }
+
+    // MARK: - Full 65% Hardware Keyboard
+
+    private func drawFull65Keyboard(in ctx: CGContext) {
         let shiftOn = isShiftActive
 
         for slot in slots {
             let cap = slot.cap
-            let frame = slot.frame
             let isPressed = pressedKeyIDs.contains(cap.id)
             let modPhase: ModifierPhase = cap.modifier.flatMap { modifierPhases[$0] } ?? .off
-            let isCharKey = cap.role == .character
+            let colors = resolveKeyColors(for: cap, isPressed: isPressed, modPhase: modPhase)
 
-            let path = UIBezierPath(roundedRect: frame, cornerRadius: theme.keyCornerRadius)
-
-            let fill: UIColor
-            if cap.role == .fnToggle {
-                if modPhase == .holding || modPhase == .locked {
-                    fill = fnHoldingColor
-                } else if modPhase == .latched {
-                    fill = fnLatchedColor
-                } else if isPressed {
-                    fill = pressedColor
-                } else {
-                    fill = specialIdleColor
-                }
-            } else if modPhase == .holding || modPhase == .locked {
-                fill = holdingColor
-            } else if modPhase == .latched {
-                fill = latchedColor
-            } else if isPressed {
-                fill = pressedColor
-            } else {
-                fill = isCharKey ? charIdleColor : specialIdleColor
-            }
-
-            if theme.usesMechanical3DBevel && !isPressed {
-                let dropRect = frame.offsetBy(dx: 0.6, dy: 1.4)
-                UIColor.black.withAlphaComponent(0.28).setFill()
-                UIBezierPath(roundedRect: dropRect, cornerRadius: theme.keyCornerRadius).fill()
-            }
-
-            ctx.saveGState()
-            fill.setFill()
-            path.fill()
-
-            if !isPressed && modPhase == .off {
-                ctx.addPath(path.cgPath)
-                ctx.clip()
-                bevelTopColor.setFill()
-                ctx.fill(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: theme.usesMechanical3DBevel ? 1.5 : 0.75))
-                if theme.usesMechanical3DBevel {
-                    ctx.fill(CGRect(x: frame.minX, y: frame.minY, width: 1.2, height: frame.height))
-                    UIColor.black.withAlphaComponent(0.18).setFill()
-                    ctx.fill(CGRect(x: frame.minX, y: frame.maxY - 1.5, width: frame.width, height: 1.5))
-                }
-            }
-            ctx.restoreGState()
-
-            if modPhase == .holding || modPhase == .locked {
-                holdingBorderColor.setStroke()
-                path.lineWidth = 1.6
-            } else {
-                borderColor.setStroke()
-                path.lineWidth = 0.6
-            }
-            path.stroke()
+            let faceRect = draw3DKeycap(
+                in: ctx,
+                frame: slot.frame,
+                baseFill: colors.fill,
+                isPressed: isPressed,
+                isLockedOrHolding: (modPhase == .holding || modPhase == .locked),
+                isSmileEnter: (theme.keycapGeometry == .thinkPadSmile && cap.key == .enter)
+            )
 
             if modPhase == .locked {
-                let lockConfig = UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold)
-                if let lockImg = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)?
-                    .withTintColor(UIColor.white.withAlphaComponent(0.95), renderingMode: .alwaysOriginal)
-                {
-                    let sz = lockImg.size
-                    let lockRect = CGRect(
-                        x: frame.maxX - sz.width - 4.0,
-                        y: frame.minY + 3.5,
-                        width: sz.width,
-                        height: sz.height
-                    )
-                    lockImg.draw(in: lockRect)
-                }
+                drawLockBadge(in: faceRect, tint: colors.text)
             }
 
             if cap.role == .capsLock {
-                let dotRect = CGRect(x: frame.minX + 6, y: frame.minY + 5, width: 4.5, height: 4.5)
-                let dotColor = capsLockOn ? UIColor.systemGreen : UIColor.white.withAlphaComponent(0.18)
+                let dotRect = CGRect(x: faceRect.minX + 5.0, y: faceRect.minY + 4.0, width: 4.5, height: 4.5)
+                let dotColor = capsLockOn
+                    ? UIColor(red: 0.24, green: 0.94, blue: 0.36, alpha: 1.0)
+                    : colors.text.withAlphaComponent(0.22)
                 dotColor.setFill()
                 UIBezierPath(ovalIn: dotRect).fill()
             }
 
-            drawLegend(for: slot, isHighlighted: isPressed || modPhase.isActive, shiftActive: shiftOn)
+            drawLegend(
+                for: cap,
+                in: faceRect,
+                textColor: colors.text,
+                isHighlighted: isPressed || modPhase.isActive || colors.isAccent,
+                shiftActive: shiftOn
+            )
         }
 
-        if theme.showsTrackPointNub,
-           let gSlot = slots.first(where: { $0.cap.id == "char-g" }),
-           let hSlot = slots.first(where: { $0.cap.id == "char-h" })
-        {
-            let nubX = (gSlot.frame.maxX + hSlot.frame.minX) * 0.5
-            let nubY = gSlot.frame.maxY + rowGap * 0.35
-            let r: CGFloat = 5.2
-            let nubRect = CGRect(x: nubX - r, y: nubY - r, width: r * 2, height: r * 2)
-            ctx.saveGState()
-            UIColor.black.withAlphaComponent(0.55).setFill()
-            UIBezierPath(ovalIn: nubRect.insetBy(dx: -1.2, dy: -1.2)).fill()
-            UIColor(red: 0.89, green: 0.14, blue: 0.10, alpha: 1.0).setFill()
-            UIBezierPath(ovalIn: nubRect).fill()
-            UIColor.white.withAlphaComponent(0.28).setFill()
-            UIBezierPath(ovalIn: CGRect(x: nubX - 2.0, y: nubY - 2.2, width: 2.4, height: 2.4)).fill()
-            ctx.restoreGState()
+        if theme.showsTrackPointNub {
+            drawTexturedTrackPointNub(in: ctx)
         }
     }
 
-    private func drawCompactNativeIOSKeyboard(in ctx: CGContext) {
-        let shiftOn = isShiftActive
-        let iosCharFill = UIColor(red: 0.325, green: 0.325, blue: 0.337, alpha: 1.0)
-        let iosFuncFill = UIColor(red: 0.195, green: 0.195, blue: 0.205, alpha: 1.0)
-        let iosPressedFill = UIColor(red: 0.455, green: 0.455, blue: 0.470, alpha: 1.0)
-        let iosShiftActiveFill = UIColor.white
-        let iosShadowColor = UIColor.black.withAlphaComponent(0.45)
+    // MARK: - Compact 4-Row Phone Keyboard (Themed 3D Hardware Keycaps)
 
-        var popups: [(slot: KeySlot, text: String)] = []
+    private func drawCompactKeyboard(in ctx: CGContext) {
+        let shiftOn = isShiftActive
+        var popups: [(slot: KeySlot, text: String, fill: UIColor, textColor: UIColor)] = []
 
         for slot in slots {
             let cap = slot.cap
-            let frame = slot.frame
             let isPressed = pressedKeyIDs.contains(cap.id)
             let modPhase: ModifierPhase = cap.modifier.flatMap { modifierPhases[$0] } ?? .off
             let isShiftKey = (cap.modifier == .shift)
             let isCharKey = (cap.role == .character)
+            let colors = resolveKeyColors(for: cap, isPressed: isPressed, modPhase: modPhase)
 
-            let shadowRect = frame.offsetBy(dx: 0, dy: 1.0)
-            iosShadowColor.setFill()
-            UIBezierPath(roundedRect: shadowRect, cornerRadius: 5.0).fill()
-
-            let keyPath = UIBezierPath(roundedRect: frame, cornerRadius: 5.0)
-            let fill: UIColor
-            if isShiftKey && modPhase.isActive {
-                fill = iosShiftActiveFill
-            } else if modPhase == .holding || modPhase == .locked {
-                fill = holdingColor
-            } else if modPhase == .latched {
-                fill = latchedColor
-            } else if isPressed {
-                fill = iosPressedFill
-            } else if isCharKey {
-                fill = iosCharFill
-            } else {
-                fill = iosFuncFill
-            }
-            fill.setFill()
-            keyPath.fill()
+            let faceRect = draw3DKeycap(
+                in: ctx,
+                frame: slot.frame,
+                baseFill: colors.fill,
+                isPressed: isPressed,
+                isLockedOrHolding: (modPhase == .holding || modPhase == .locked),
+                isSmileEnter: (theme.keycapGeometry == .thinkPadSmile && cap.key == .enter)
+            )
 
             if modPhase == .locked {
-                let lockConfig = UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold)
-                let lockTint = isShiftKey ? UIColor.black : UIColor.white
-                if let lockImg = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)?
-                    .withTintColor(lockTint, renderingMode: .alwaysOriginal)
-                {
-                    let sz = lockImg.size
-                    lockImg.draw(in: CGRect(x: frame.maxX - sz.width - 3.5, y: frame.minY + 3.0, width: sz.width, height: sz.height))
-                }
+                drawLockBadge(in: faceRect, tint: colors.text)
             }
 
-            let legendColor: UIColor = (isShiftKey && modPhase.isActive) ? .black : .white
             if let sym = cap.symbolName {
                 let activeSym = (isShiftKey && modPhase.isActive) ? "shift.fill" : sym
-                let config = UIImage.SymbolConfiguration(pointSize: 17.5, weight: .regular)
+                let config = UIImage.SymbolConfiguration(pointSize: 16.5, weight: .medium)
                 if let img = UIImage(systemName: activeSym, withConfiguration: config)?
-                    .withTintColor(legendColor, renderingMode: .alwaysOriginal)
+                    .withTintColor(colors.text, renderingMode: .alwaysOriginal)
                 {
                     let sz = img.size
                     img.draw(in: CGRect(
-                        x: frame.midX - sz.width * 0.5,
-                        y: frame.midY - sz.height * 0.5,
+                        x: faceRect.midX - sz.width * 0.5,
+                        y: faceRect.midY - sz.height * 0.5,
                         width: sz.width,
                         height: sz.height
                     ))
@@ -384,37 +328,42 @@ final class KeycapCanvasView: UIView {
             } else if cap.isSingleASCIILetter {
                 let uppercase = (shiftOn != capsLockOn)
                 let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
-                drawCenteredText(display, in: frame, font: .systemFont(ofSize: 22.0, weight: .regular), color: legendColor)
+                drawCenteredText(display, in: faceRect, font: legendFont(size: 20.5, weight: .medium), color: colors.text)
                 if isPressed {
-                    popups.append((slot, display))
+                    popups.append((slot, display, colors.fill, colors.text))
                 }
             } else if cap.id == "k-ios-space" {
                 drawCenteredText(
                     L10n.t(zh: "空格", en: "space", ja: "スペース", ko: "스페이스"),
-                    in: frame,
-                    font: .systemFont(ofSize: 15.0, weight: .regular),
-                    color: UIColor.white.withAlphaComponent(0.92)
+                    in: faceRect,
+                    font: legendFont(size: 13.5, weight: .medium),
+                    color: colors.text.withAlphaComponent(0.86)
                 )
             } else if cap.id == "k-ios-return" {
                 drawCenteredText(
                     L10n.t(zh: "换行", en: "return", ja: "改行", ko: "줄바꿈"),
-                    in: frame,
-                    font: .systemFont(ofSize: 15.0, weight: .regular),
-                    color: UIColor.white.withAlphaComponent(0.92)
+                    in: faceRect,
+                    font: legendFont(size: 13.5, weight: .semibold),
+                    color: colors.text
                 )
             } else {
-                let fontSize: CGFloat = isCharKey ? 21.0 : 15.0
-                drawCenteredText(cap.label, in: frame, font: .systemFont(ofSize: fontSize, weight: .regular), color: legendColor)
+                let fontSize: CGFloat = isCharKey ? 19.5 : 14.0
+                drawCenteredText(cap.label, in: faceRect, font: legendFont(size: fontSize, weight: .medium), color: colors.text)
                 if isPressed && isCharKey && cap.id != "k-ios-space" {
-                    popups.append((slot, cap.label))
+                    popups.append((slot, cap.label, colors.fill, colors.text))
                 }
             }
         }
 
+        if theme.showsTrackPointNub {
+            drawTexturedTrackPointNub(in: ctx)
+        }
+
+        // Key-press floating preview bubble styled with the active theme
         for popup in popups {
             let f = popup.slot.frame
             let bubbleW = max(f.width + 14, 44)
-            let bubbleH = max(f.height + 10, 48)
+            let bubbleH = max(f.height + 8, 46)
             let bubbleRect = CGRect(
                 x: max(2, min(bounds.width - bubbleW - 2, f.midX - bubbleW * 0.5)),
                 y: f.minY - bubbleH - 4,
@@ -422,37 +371,496 @@ final class KeycapCanvasView: UIView {
                 height: bubbleH
             )
             ctx.saveGState()
-            ctx.setShadow(offset: CGSize(width: 0, height: 3), blur: 8, color: UIColor.black.withAlphaComponent(0.45).cgColor)
-            UIColor(red: 0.42, green: 0.42, blue: 0.44, alpha: 1.0).setFill()
-            UIBezierPath(roundedRect: bubbleRect, cornerRadius: 8.0).fill()
+            ctx.setShadow(offset: CGSize(width: 0, height: 4), blur: 8, color: UIColor.black.withAlphaComponent(0.50).cgColor)
+            popup.fill.adjustedBrightness(by: 0.08).setFill()
+            let path = UIBezierPath(roundedRect: bubbleRect, cornerRadius: max(6.0, theme.keyCornerRadius + 1.5))
+            path.fill()
+            theme.keyBevelHighlight.uiColor.setStroke()
+            path.lineWidth = 1.0
+            path.stroke()
             ctx.restoreGState()
 
-            drawCenteredText(popup.text, in: bubbleRect, font: .systemFont(ofSize: 30.0, weight: .regular), color: .white)
+            drawCenteredText(popup.text, in: bubbleRect, font: legendFont(size: 28.0, weight: .semibold), color: popup.textColor)
         }
     }
+
+    // MARK: - 3D Physical Keycap Sculpting
+
+    private func resolveKeyColors(
+        for cap: KeyCap,
+        isPressed: Bool,
+        modPhase: ModifierPhase
+    ) -> (fill: UIColor, text: UIColor, isAccent: Bool) {
+        let isCharKey = (cap.role == .character)
+
+        if cap.role == .fnToggle {
+            if modPhase == .holding || modPhase == .locked {
+                return (theme.keyFnHoldingFill.uiColor, theme.keyActiveText.uiColor, true)
+            } else if modPhase == .latched {
+                return (theme.keyFnLatchedFill.uiColor, theme.keyActiveText.uiColor, true)
+            }
+        }
+
+        if modPhase == .holding || modPhase == .locked {
+            return (theme.keyHoldingFill.uiColor, theme.keyActiveText.uiColor, true)
+        }
+        if modPhase == .latched {
+            return (theme.keyLatchedFill.uiColor, theme.keyActiveText.uiColor, true)
+        }
+
+        // Signature machine accent keys (ThinkPad Cobalt Blue Enter; Subor Wine-Red Esc/Enter/Backspace)
+        let isSignatureAccent: Bool = switch theme.id {
+        case .thinkPadClassic:
+            cap.key == .enter
+        case .suborSB2000:
+            cap.key == .enter || cap.key == .escape
+        default:
+            false
+        }
+
+        if isSignatureAccent, let accentFill = theme.accentKeyFill?.uiColor {
+            let fill = isPressed ? accentFill.adjustedBrightness(by: -0.14) : accentFill
+            let text = theme.accentKeyText?.uiColor ?? theme.keyActiveText.uiColor
+            return (fill, text, true)
+        }
+
+        if isPressed {
+            let base = isCharKey ? theme.charKeyFill.uiColor : theme.specialKeyFill.uiColor
+            let fill = (theme.keycapGeometry == .steppedTrapezoid)
+                ? base.adjustedBrightness(by: -0.10)
+                : theme.pressedKeyFill.uiColor
+            return (fill, isCharKey ? theme.keyPrimaryText.uiColor : theme.keySpecialText.uiColor, false)
+        }
+
+        let fill = isCharKey ? theme.charKeyFill.uiColor : theme.specialKeyFill.uiColor
+        let text = isCharKey ? theme.keyPrimaryText.uiColor : theme.keySpecialText.uiColor
+        return (fill, text, false)
+    }
+
+    /// Draws the 3D keycap and returns the inset top-surface rect where legends should be drawn.
+    @discardableResult
+    private func draw3DKeycap(
+        in ctx: CGContext,
+        frame: CGRect,
+        baseFill: UIColor,
+        isPressed: Bool,
+        isLockedOrHolding: Bool,
+        isSmileEnter: Bool
+    ) -> CGRect {
+        switch theme.keycapGeometry {
+        case .steppedTrapezoid:
+            return drawSteppedTrapezoidKeycap(
+                in: ctx,
+                frame: frame,
+                baseFill: baseFill,
+                isPressed: isPressed,
+                isLockedOrHolding: isLockedOrHolding
+            )
+        case .thinkPadSmile:
+            return drawThinkPadSmileKeycap(
+                in: ctx,
+                frame: frame,
+                baseFill: baseFill,
+                isPressed: isPressed,
+                isLockedOrHolding: isLockedOrHolding,
+                isCobaltEnter: isSmileEnter
+            )
+        case .sculptedChiclet:
+            return drawSculptedChicletKeycap(
+                in: ctx,
+                frame: frame,
+                baseFill: baseFill,
+                isPressed: isPressed,
+                isLockedOrHolding: isLockedOrHolding
+            )
+        }
+    }
+
+    /// Genuine 4-slope 3D mechanical trapezoid keycap (Subor SB-2000 / IBM Model M / Macintosh 1984).
+    private func drawSteppedTrapezoidKeycap(
+        in ctx: CGContext,
+        frame: CGRect,
+        baseFill: UIColor,
+        isPressed: Bool,
+        isLockedOrHolding: Bool
+    ) -> CGRect {
+        let radius = theme.keyCornerRadius
+        let travel: CGFloat = isPressed ? theme.keyPressTravel : 0.0
+        let shadowDrop: CGFloat = isPressed ? 0.5 : 2.2
+
+        // 1. Deep base drop shadow on keywell switch plate
+        let shadowRect = frame.offsetBy(dx: 0.4, dy: shadowDrop)
+        UIColor.black.withAlphaComponent(isPressed ? 0.30 : 0.48).setFill()
+        UIBezierPath(roundedRect: shadowRect, cornerRadius: radius + 0.5).fill()
+
+        // 2. Outer flared skirt base
+        let baseRect = frame.offsetBy(dx: 0, dy: travel * 0.45)
+        let basePath = UIBezierPath(roundedRect: baseRect, cornerRadius: radius)
+
+        // Compute sculpted inset top cap face (shifts down when pressed)
+        let sideInset: CGFloat = min(3.4, baseRect.width * 0.11)
+        let topInset: CGFloat = isPressed ? 2.4 : 1.6
+        let bottomInset: CGFloat = isPressed ? 2.2 : 4.6
+        let topFace = CGRect(
+            x: baseRect.minX + sideInset,
+            y: baseRect.minY + topInset + travel * 0.35,
+            width: max(8, baseRect.width - sideInset * 2),
+            height: max(8, baseRect.height - topInset - bottomInset)
+        )
+
+        ctx.saveGState()
+        ctx.addPath(basePath.cgPath)
+        ctx.clip()
+
+        // Base fill
+        baseFill.adjustedBrightness(by: -0.14).setFill()
+        ctx.fill(baseRect)
+
+        // 4-face trapezoidal 3D skirt polygons (Top light, Left mid-light, Right mid-dark, Bottom deep shadow)
+        let tl = CGPoint(x: baseRect.minX, y: baseRect.minY)
+        let tr = CGPoint(x: baseRect.maxX, y: baseRect.minY)
+        let br = CGPoint(x: baseRect.maxX, y: baseRect.maxY)
+        let bl = CGPoint(x: baseRect.minX, y: baseRect.maxY)
+
+        let ftl = CGPoint(x: topFace.minX, y: topFace.minY)
+        let ftr = CGPoint(x: topFace.maxX, y: topFace.minY)
+        let fbr = CGPoint(x: topFace.maxX, y: topFace.maxY)
+        let fbl = CGPoint(x: topFace.minX, y: topFace.maxY)
+
+        // Top bevel slope (catches overhead light)
+        fillQuad(in: ctx, p1: tl, p2: tr, p3: ftr, p4: ftl, color: baseFill.adjustedBrightness(by: 0.14))
+        // Left bevel slope
+        fillQuad(in: ctx, p1: tl, p2: ftl, p3: fbl, p4: bl, color: baseFill.adjustedBrightness(by: 0.04))
+        // Right bevel slope (in shadow)
+        fillQuad(in: ctx, p1: tr, p2: br, p3: fbr, p4: ftr, color: baseFill.adjustedBrightness(by: -0.16))
+        // Bottom thick mechanical wall (deepest shadow)
+        fillQuad(in: ctx, p1: fbl, p2: fbr, p3: br, p4: bl, color: baseFill.adjustedBrightness(by: -0.28))
+
+        ctx.restoreGState()
+
+        // 3. Sculpted concave top keycap dish
+        let topPath = UIBezierPath(roundedRect: topFace, cornerRadius: max(2.2, radius - 1.2))
+        ctx.saveGState()
+        ctx.addPath(topPath.cgPath)
+        ctx.clip()
+
+        let dishColors = [
+            baseFill.adjustedBrightness(by: isPressed ? -0.04 : 0.05).cgColor,
+            baseFill.cgColor,
+            baseFill.adjustedBrightness(by: isPressed ? 0.02 : 0.09).cgColor
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: dishColors, locations: [0.0, 0.55, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: topFace.midX, y: topFace.minY),
+                end: CGPoint(x: topFace.midX, y: topFace.maxY),
+                options: []
+            )
+        }
+        ctx.restoreGState()
+
+        // Specular rim around top dish
+        theme.keyBevelHighlight.uiColor.withAlphaComponent(isPressed ? 0.25 : 0.60).setStroke()
+        topPath.lineWidth = 0.7
+        topPath.stroke()
+
+        // Crisp outer base border or holding/locked glow ring
+        if isLockedOrHolding {
+            theme.keyHoldingBorder.uiColor.setStroke()
+            basePath.lineWidth = 1.6
+        } else {
+            theme.keyBorder.uiColor.setStroke()
+            basePath.lineWidth = 0.75
+        }
+        basePath.stroke()
+
+        return topFace
+    }
+
+    /// ThinkPad X220 smile-curved concave keycap with deep tactile dish & bottom lip.
+    private func drawThinkPadSmileKeycap(
+        in ctx: CGContext,
+        frame: CGRect,
+        baseFill: UIColor,
+        isPressed: Bool,
+        isLockedOrHolding: Bool,
+        isCobaltEnter: Bool
+    ) -> CGRect {
+        let radius = theme.keyCornerRadius
+        let travel: CGFloat = isPressed ? theme.keyPressTravel : 0.0
+
+        // 1. Thick dark bottom mechanical housing
+        let skirtRect = frame.offsetBy(dx: 0, dy: isPressed ? 0.4 : 1.9)
+        let skirtPath = thinkPadSmilePath(in: skirtRect, cornerRadius: radius)
+        UIColor.black.withAlphaComponent(isPressed ? 0.42 : 0.72).setFill()
+        skirtPath.fill()
+
+        // 2. Sculpted cap body shifting down on press
+        let capRect = CGRect(
+            x: frame.minX,
+            y: frame.minY + travel,
+            width: frame.width,
+            height: max(8, frame.height - (isPressed ? 0.6 : 1.6))
+        )
+        let capPath = thinkPadSmilePath(in: capRect, cornerRadius: radius)
+
+        ctx.saveGState()
+        ctx.addPath(capPath.cgPath)
+        ctx.clip()
+
+        // Cylindrical concave dish shading (darker center trough, lighter top & curved bottom lip)
+        let dishColors = [
+            baseFill.adjustedBrightness(by: isPressed ? -0.02 : 0.08).cgColor,
+            baseFill.adjustedBrightness(by: isPressed ? -0.06 : -0.03).cgColor,
+            baseFill.adjustedBrightness(by: isPressed ? 0.0 : 0.06).cgColor
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: dishColors, locations: [0.0, 0.48, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: capRect.midX, y: capRect.minY),
+                end: CGPoint(x: capRect.midX, y: capRect.maxY),
+                options: []
+            )
+        }
+
+        // Top specular rim
+        theme.keyBevelHighlight.uiColor.withAlphaComponent(isCobaltEnter ? 0.35 : 0.16).setFill()
+        ctx.fill(CGRect(x: capRect.minX, y: capRect.minY, width: capRect.width, height: 1.0))
+
+        // Bottom curved lip rim shadow
+        UIColor.black.withAlphaComponent(0.30).setFill()
+        ctx.fill(CGRect(x: capRect.minX, y: capRect.maxY - 1.4, width: capRect.width, height: 1.4))
+        ctx.restoreGState()
+
+        if isLockedOrHolding {
+            theme.keyHoldingBorder.uiColor.setStroke()
+            capPath.lineWidth = 1.6
+        } else {
+            (isCobaltEnter ? UIColor.white.withAlphaComponent(0.24) : theme.keyBorder.uiColor).setStroke()
+            capPath.lineWidth = 0.7
+        }
+        capPath.stroke()
+
+        return capRect
+    }
+
+    /// Signature ThinkPad bottom smile curve path.
+    private func thinkPadSmilePath(in rect: CGRect, cornerRadius: CGFloat) -> UIBezierPath {
+        let r = min(cornerRadius, rect.width * 0.25, rect.height * 0.25)
+        let smileDip: CGFloat = min(2.2, rect.height * 0.065)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r), controlPoint: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r - smileDip))
+        path.addQuadCurve(
+            to: CGPoint(x: rect.maxX - r, y: rect.maxY - smileDip),
+            controlPoint: CGPoint(x: rect.maxX, y: rect.maxY - smileDip)
+        )
+        // Subtle ergonomic smile arc across the bottom edge
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX + r, y: rect.maxY - smileDip),
+            controlPoint: CGPoint(x: rect.midX, y: rect.maxY + smileDip * 1.1)
+        )
+        path.addQuadCurve(
+            to: CGPoint(x: rect.minX, y: rect.maxY - r - smileDip),
+            controlPoint: CGPoint(x: rect.minX, y: rect.maxY - smileDip)
+        )
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addQuadCurve(to: CGPoint(x: rect.minX + r, y: rect.minY), controlPoint: CGPoint(x: rect.minX, y: rect.minY))
+        path.close()
+        return path
+    }
+
+    /// CNC sculpted anodized chiclet keycap (CNC Obsidian / Unibody MacBook Pro).
+    private func drawSculptedChicletKeycap(
+        in ctx: CGContext,
+        frame: CGRect,
+        baseFill: UIColor,
+        isPressed: Bool,
+        isLockedOrHolding: Bool
+    ) -> CGRect {
+        let radius = theme.keyCornerRadius
+        let travel: CGFloat = isPressed ? theme.keyPressTravel : 0.0
+
+        // 1. Dark recessed key socket + 3D bottom lip
+        let skirtRect = frame.offsetBy(dx: 0, dy: isPressed ? 0.3 : 1.7)
+        theme.keySkirtShadow.uiColor.withAlphaComponent(0.92).setFill()
+        UIBezierPath(roundedRect: skirtRect, cornerRadius: radius).fill()
+
+        // 2. Sculpted cap surface shifting down on press
+        let capRect = CGRect(
+            x: frame.minX,
+            y: frame.minY + travel,
+            width: frame.width,
+            height: max(8, frame.height - (isPressed ? 0.4 : 1.4))
+        )
+        let capPath = UIBezierPath(roundedRect: capRect, cornerRadius: radius)
+
+        ctx.saveGState()
+        ctx.addPath(capPath.cgPath)
+        ctx.clip()
+
+        let gradColors = [
+            baseFill.adjustedBrightness(by: isPressed ? -0.03 : 0.06).cgColor,
+            baseFill.cgColor,
+            baseFill.adjustedBrightness(by: isPressed ? 0.01 : -0.05).cgColor
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: gradColors, locations: [0.0, 0.50, 1.0]) {
+            ctx.drawLinearGradient(
+                grad,
+                start: CGPoint(x: capRect.midX, y: capRect.minY),
+                end: CGPoint(x: capRect.midX, y: capRect.maxY),
+                options: []
+            )
+        }
+
+        // Top chamfer highlight + bottom shadow lip
+        if !isPressed {
+            theme.keyBevelHighlight.uiColor.setFill()
+            ctx.fill(CGRect(x: capRect.minX, y: capRect.minY, width: capRect.width, height: 1.0))
+            UIColor.black.withAlphaComponent(0.28).setFill()
+            ctx.fill(CGRect(x: capRect.minX, y: capRect.maxY - 1.2, width: capRect.width, height: 1.2))
+        }
+        ctx.restoreGState()
+
+        if isLockedOrHolding {
+            theme.keyHoldingBorder.uiColor.setStroke()
+            capPath.lineWidth = 1.6
+        } else {
+            theme.keyBorder.uiColor.setStroke()
+            capPath.lineWidth = 0.65
+        }
+        capPath.stroke()
+
+        return capRect
+    }
+
+    /// Iconic oversized 3D ThinkPad TrackPoint red nub with recessed collar shadow & 7 rubber grip domes.
+    private func drawTexturedTrackPointNub(in ctx: CGContext) {
+        guard let gSlot = slots.first(where: { $0.cap.key == .g }),
+              let hSlot = slots.first(where: { $0.cap.key == .h })
+        else { return }
+
+        let nubX = (gSlot.frame.maxX + hSlot.frame.minX) * 0.5
+        let nubY = gSlot.frame.maxY + (densityMode == .compactPhone ? 2.5 : rowGap * 0.32)
+        let r: CGFloat = 7.4
+        let center = CGPoint(x: nubX, y: nubY)
+        let nubRect = CGRect(x: nubX - r, y: nubY - r, width: r * 2, height: r * 2)
+
+        ctx.saveGState()
+        // Outer recessed rubber collar shadow
+        UIColor.black.withAlphaComponent(0.78).setFill()
+        UIBezierPath(ovalIn: nubRect.insetBy(dx: -1.8, dy: -1.8)).fill()
+
+        // 3D spherical red rubber shading
+        let nubPath = UIBezierPath(ovalIn: nubRect)
+        ctx.addPath(nubPath.cgPath)
+        ctx.clip()
+
+        let colors = [
+            UIColor(red: 1.0, green: 0.30, blue: 0.24, alpha: 1.0).cgColor,
+            UIColor(red: 0.88, green: 0.11, blue: 0.08, alpha: 1.0).cgColor,
+            UIColor(red: 0.52, green: 0.04, blue: 0.04, alpha: 1.0).cgColor
+        ] as CFArray
+        if let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0.0, 0.58, 1.0]) {
+            ctx.drawRadialGradient(
+                grad,
+                startCenter: CGPoint(x: nubX - r * 0.32, y: nubY - r * 0.35),
+                startRadius: 0.6,
+                endCenter: center,
+                endRadius: r,
+                options: [.drawsAfterEndLocation]
+            )
+        }
+
+        // 7 cat-tongue rubber grip micro-domes (center + 6 hex ring)
+        let dotR: CGFloat = 0.95
+        let ringR: CGFloat = 3.6
+        var dotCenters = [center]
+        for i in 0..<6 {
+            let angle = CGFloat(i) * (.pi / 3.0) + (.pi / 6.0)
+            dotCenters.append(CGPoint(x: nubX + cos(angle) * ringR, y: nubY + sin(angle) * ringR))
+        }
+        for pt in dotCenters {
+            UIColor.black.withAlphaComponent(0.32).setFill()
+            UIBezierPath(ovalIn: CGRect(x: pt.x - dotR + 0.3, y: pt.y - dotR + 0.4, width: dotR * 2, height: dotR * 2)).fill()
+            UIColor(red: 1.0, green: 0.72, blue: 0.68, alpha: 0.75).setFill()
+            UIBezierPath(ovalIn: CGRect(x: pt.x - dotR, y: pt.y - dotR, width: dotR * 2, height: dotR * 2)).fill()
+        }
+        ctx.restoreGState()
+    }
+
+    private func fillQuad(in ctx: CGContext, p1: CGPoint, p2: CGPoint, p3: CGPoint, p4: CGPoint, color: UIColor) {
+        ctx.beginPath()
+        ctx.move(to: p1)
+        ctx.addLine(to: p2)
+        ctx.addLine(to: p3)
+        ctx.addLine(to: p4)
+        ctx.closePath()
+        color.setFill()
+        ctx.fillPath()
+    }
+
+    private func drawLockBadge(in frame: CGRect, tint: UIColor) {
+        let lockConfig = UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold)
+        if let lockImg = UIImage(systemName: "lock.fill", withConfiguration: lockConfig)?
+            .withTintColor(tint.withAlphaComponent(0.95), renderingMode: .alwaysOriginal)
+        {
+            let sz = lockImg.size
+            let lockRect = CGRect(
+                x: frame.maxX - sz.width - 3.5,
+                y: frame.minY + 3.0,
+                width: sz.width,
+                height: sz.height
+            )
+            lockImg.draw(in: lockRect)
+        }
+    }
+
+    // MARK: - Typography & Legend Drawing
 
     private func legendFont(size: CGFloat, weight: UIFont.Weight) -> UIFont {
-        if theme.usesMonospacedRetroFont {
+        switch theme.fontStyle {
+        case .modernSans:
+            return .systemFont(ofSize: size, weight: weight)
+        case .industrialMono:
             return .monospacedSystemFont(ofSize: size, weight: weight)
+        case .retroItalicSerif:
+            let base = UIFont.systemFont(ofSize: size, weight: weight)
+            if let serifDesc = base.fontDescriptor.withDesign(.serif),
+               let italicDesc = serifDesc.withSymbolicTraits([.traitItalic]) {
+                return UIFont(descriptor: italicDesc, size: size)
+            }
+            return UIFont.italicSystemFont(ofSize: size)
+        case .famicomBold:
+            let base = UIFont.systemFont(ofSize: size, weight: .bold)
+            if let rounded = base.fontDescriptor.withDesign(.rounded) {
+                return UIFont(descriptor: rounded, size: size)
+            }
+            return base
         }
-        return .systemFont(ofSize: size, weight: weight)
     }
 
-    private func drawLegend(for slot: KeySlot, isHighlighted: Bool, shiftActive: Bool) {
-        let cap = slot.cap
-        let frame = slot.frame
-        let primaryColor = isHighlighted ? theme.keyActiveText.uiColor : theme.keyPrimaryText.uiColor
+    private func drawLegend(
+        for cap: KeyCap,
+        in frame: CGRect,
+        textColor: UIColor,
+        isHighlighted: Bool,
+        shiftActive: Bool
+    ) {
+        let primaryColor = textColor
         let shiftSubColor = isHighlighted
-            ? theme.keyActiveText.uiColor.withAlphaComponent(0.85)
+            ? textColor.withAlphaComponent(0.84)
             : theme.keyShiftSubText.uiColor
         let fnAccentColor = theme.keyFnAccent.uiColor
-        let fnSubColor = fnAccentColor.withAlphaComponent(isHighlighted ? 0.85 : 0.58)
+        let fnSubColor = fnAccentColor.withAlphaComponent(isHighlighted ? 0.85 : 0.62)
 
         if isFnActive, let fnLabel = cap.fnLabel {
             drawCenteredText(
                 fnLabel,
                 in: frame,
-                font: legendFont(size: 12.5, weight: .semibold),
+                font: legendFont(size: 12.0, weight: .semibold),
                 color: fnAccentColor
             )
             return
@@ -460,20 +868,20 @@ final class KeycapCanvasView: UIView {
 
         if cap.role == .fnToggle {
             let color = isFnActive ? theme.keyActiveText.uiColor : fnAccentColor
-            drawCenteredText(cap.label, in: frame, font: legendFont(size: 12.5, weight: .semibold), color: color)
+            drawCenteredText(cap.label, in: frame, font: legendFont(size: 11.5, weight: .semibold), color: color)
             return
         }
 
         if let sym = cap.symbolName {
             let hasFnSub = (cap.fnLabel != nil)
             if let fnLabel = cap.fnLabel {
-                drawBottomRightSubText(fnLabel, in: frame, fontSize: 8.0, color: fnSubColor)
+                drawBottomRightSubText(fnLabel, in: frame, fontSize: 7.5, color: fnSubColor)
             }
-            let pointSize: CGFloat = (cap.role == .navigation ? 13.0 : 14.5)
+            let pointSize: CGFloat = (cap.role == .navigation ? 12.5 : 13.8)
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .medium)
             if let image = UIImage(systemName: sym, withConfiguration: config)?.withTintColor(primaryColor, renderingMode: .alwaysOriginal) {
                 let sz = image.size
-                let yOffset: CGFloat = hasFnSub ? -3.5 : 0
+                let yOffset: CGFloat = hasFnSub ? -3.0 : 0
                 let drawRect = CGRect(
                     x: frame.midX - sz.width * 0.5,
                     y: frame.midY - sz.height * 0.5 + yOffset,
@@ -487,39 +895,36 @@ final class KeycapCanvasView: UIView {
 
         if let shiftLabel = cap.shiftLabel {
             if shiftActive {
-                let dimBaseColor = theme.keyShiftSubText.uiColor.withAlphaComponent(0.45)
-                let baseFont = legendFont(size: 9.5, weight: .medium)
+                let dimBaseColor = shiftSubColor.withAlphaComponent(0.45)
+                let baseFont = legendFont(size: 9.0, weight: .medium)
                 let baseAttrs: [NSAttributedString.Key: Any] = [.font: baseFont, .foregroundColor: dimBaseColor]
-                let baseNS = cap.label as NSString
-                baseNS.draw(
-                    at: CGPoint(x: frame.minX + 5.5, y: frame.minY + 3.5),
+                (cap.label as NSString).draw(
+                    at: CGPoint(x: frame.minX + 4.5, y: frame.minY + 2.5),
                     withAttributes: baseAttrs
                 )
-
                 drawCenteredText(
                     shiftLabel,
                     in: frame.offsetBy(dx: 0, dy: 2.0),
-                    font: legendFont(size: 16.5, weight: .semibold),
+                    font: legendFont(size: 15.5, weight: .semibold),
                     color: primaryColor
                 )
             } else {
-                let shiftFont = legendFont(size: 9.5, weight: .medium)
+                let shiftFont = legendFont(size: 9.0, weight: .medium)
                 let shiftAttrs: [NSAttributedString.Key: Any] = [.font: shiftFont, .foregroundColor: shiftSubColor]
-                let shiftNS = shiftLabel as NSString
-                shiftNS.draw(
-                    at: CGPoint(x: frame.minX + 5.5, y: frame.minY + 3.5),
+                (shiftLabel as NSString).draw(
+                    at: CGPoint(x: frame.minX + 4.5, y: frame.minY + 2.5),
                     withAttributes: shiftAttrs
                 )
 
                 if let fnLabel = cap.fnLabel {
-                    drawBottomRightSubText(fnLabel, in: frame, fontSize: 8.5, color: fnSubColor)
+                    drawBottomRightSubText(fnLabel, in: frame, fontSize: 8.0, color: fnSubColor)
                 }
 
-                let mainYOffset: CGFloat = (cap.fnLabel != nil) ? 0.0 : 2.5
+                let mainYOffset: CGFloat = (cap.fnLabel != nil) ? 0.5 : 2.5
                 drawCenteredText(
                     cap.label,
                     in: frame.offsetBy(dx: 0, dy: mainYOffset),
-                    font: legendFont(size: 15.5, weight: .medium),
+                    font: legendFont(size: 14.5, weight: .medium),
                     color: primaryColor
                 )
             }
@@ -529,24 +934,24 @@ final class KeycapCanvasView: UIView {
         if cap.isSingleASCIILetter {
             let uppercase = (shiftActive != capsLockOn)
             let display = uppercase ? cap.label.uppercased() : cap.label.lowercased()
-            let font = legendFont(size: uppercase ? 16.5 : 16.0, weight: uppercase ? .semibold : .medium)
+            let font = legendFont(size: uppercase ? 15.5 : 15.0, weight: uppercase ? .semibold : .medium)
             drawCenteredText(display, in: frame, font: font, color: primaryColor)
             return
         }
 
         guard !cap.label.isEmpty else { return }
         if let fnLabel = cap.fnLabel {
-            drawBottomRightSubText(fnLabel, in: frame, fontSize: 8.5, color: fnSubColor)
+            drawBottomRightSubText(fnLabel, in: frame, fontSize: 8.0, color: fnSubColor)
             drawCenteredText(
                 cap.label,
-                in: frame.offsetBy(dx: 0, dy: -3.5),
-                font: legendFont(size: 12.0, weight: .semibold),
+                in: frame.offsetBy(dx: 0, dy: -3.0),
+                font: legendFont(size: 11.0, weight: .semibold),
                 color: primaryColor
             )
             return
         }
 
-        let fontSize: CGFloat = (cap.role == .character) ? 16.0 : 12.0
+        let fontSize: CGFloat = (cap.role == .character) ? 15.0 : 11.2
         let weight: UIFont.Weight = (cap.role == .character) ? .medium : .semibold
         drawCenteredText(cap.label, in: frame, font: legendFont(size: fontSize, weight: weight), color: primaryColor)
     }
@@ -557,8 +962,8 @@ final class KeycapCanvasView: UIView {
         let ns = text as NSString
         let size = ns.size(withAttributes: attrs)
         let origin = CGPoint(
-            x: max(frame.minX + 3, frame.maxX - size.width - 4.5),
-            y: max(frame.minY + 3, frame.maxY - size.height - 3.0)
+            x: max(frame.minX + 2.5, frame.maxX - size.width - 3.5),
+            y: max(frame.minY + 2.5, frame.maxY - size.height - 2.0)
         )
         ns.draw(at: origin, withAttributes: attrs)
     }
@@ -572,5 +977,18 @@ final class KeycapCanvasView: UIView {
             y: frame.midY - size.height * 0.5
         )
         ns.draw(at: origin, withAttributes: attrs)
+    }
+}
+
+private extension UIColor {
+    func adjustedBrightness(by delta: CGFloat) -> UIColor {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getRed(&r, green: &g, blue: &b, alpha: &a) else { return self }
+        return UIColor(
+            red: min(max(r + delta, 0), 1),
+            green: min(max(g + delta, 0), 1),
+            blue: min(max(b + delta, 0), 1),
+            alpha: a
+        )
     }
 }

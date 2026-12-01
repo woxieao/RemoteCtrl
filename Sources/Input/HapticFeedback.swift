@@ -73,7 +73,7 @@ public enum HapticFeedback {
         }
     }
 
-    /// Subtle tactile tap for accessory ribbon buttons.
+    /// Subtle tactile tap for toolbar quick-action buttons.
     public static func keyTap() {
         light.impactOccurred(intensity: 0.42)
     }

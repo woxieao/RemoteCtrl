@@ -1,14 +1,9 @@
 import CoreGraphics
 import Foundation
 
-public enum KeyboardLayer: Sendable {
-    case primary
-    case fn
-}
-
 /// Primary self-drawn keyboard layout density:
 /// - `.full65`: Default 5-row 65% physical laptop keyboard showcasing full remote ergonomics.
-/// - `.compactPhone`: 1:1 native iOS iPhone 4-row keyboard replica sending real hardware scan codes.
+/// - `.compactPhone`: 4-row compact phone keyboard sending real hardware scan codes.
 public enum KeyboardDensityMode: String, CaseIterable, Identifiable, Sendable {
     case full65 = "full65"
     case compactPhone = "compactPhone"
@@ -214,7 +209,7 @@ public struct KeyboardRow: Identifiable, Sendable {
     }
 }
 
-/// High-frequency OS shortcut rendered in the top bar and the native iOS keyboard's inputAccessoryView.
+/// High-frequency OS shortcut rendered in the deck top bar.
 public struct KeyboardQuickAction: Identifiable, Sendable {
     public let id: String
     public let title: String

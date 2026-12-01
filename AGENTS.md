@@ -8,10 +8,10 @@
   - `Sources/Core`：引擎协议契约（`RemoteSessionEngine` / `GraphicalDesktopEngine` / `TerminalSessionEngine`）、自适应形态模型、多语言与协议 UI 描述扩展。
   - `Sources/Connection`：主机列表与表单、持久化存储、Keychain 凭据与指纹存取、局域网探测与网络路径监听。
   - `Sources/Session`：无视图的会话协调根（`RemoteSessionController`）、分辨率收敛外壳（`DisplayViewportReconciler`）、折叠姿态协调器（`DevicePostureCoordinator`）与引擎工厂（`RemoteEngineFactory`）。
-  - `Sources/SessionUI`：纯会话视图与 UIKit 键鼠宿主（`RemoteSessionView`、`LowerInputDeckView`、`SessionMoreMenu`、`UnifiedLaptopDeckSurface`、`Deck/`、`HardwareMouseButtonBar`、`NativeKeyboardHost` 等）。
+  - `Sources/SessionUI`：纯会话视图与 UIKit 键鼠宿主（`RemoteSessionView`、`LowerInputDeckView`、`SessionMoreMenu`、`UnifiedLaptopDeckSurface`、`Deck/`、`HardwareMouseButtonBar` 等）。
   - `Sources/Viewport`：120Hz Metal 桌面视口与弹簧相机（`MetalViewportView`、`ViewportCamera`）及 `SwiftTerm` SSH 终端视口（`SSHTerminalViewportView`）。
-  - `Sources/Input`：指针控制器、指针策略（触控板/直触）与下屏模式状态、触感反馈。
-  - `Sources/Keyboard`：自绘与系统键盘控制器、键位模型与各系统键位布局。
+  - `Sources/Input`：指针控制器、指针策略（触控板/直触）与下屏状态、触感反馈。
+  - `Sources/Keyboard`：自绘物理键盘控制器、键位模型与各系统键位布局。
   - `Sources/Engines`：RDP（`FreeRDPGraphicalEngine`）、VNC / ARD（`RFBGraphicalEngine`）、SSH（`SSHTerminalEngine`）协议引擎实现。
   - `Sources/RDPBridge`：FreeRDP 3.33.1 ObjC++ 桥接层。
   - `Sources/LiveActivity`、`Sources/Shared`：ActivityKit 灵动岛会话状态管理与 Widget 共享属性。
@@ -30,7 +30,7 @@
 
 - 界面简洁克制，不堆状态说明文字墙；表单主区仅保留核心字段，进阶项收进 `DisclosureGroup("高级选项")`。
 - 系统及硬件图标优先采用标准 SF Symbols（例如 `square.grid.2x2.fill` 表示 Windows 键）。
-- 下屏双态键鼠面板、多指触控板手势、键帽动态显示、修饰键机械落锁、系统输入法辅助条、双向零弹窗剪贴板与防误触退出的完整规格详见 `docs/interaction-spec.md`。
+- 下屏双态键鼠面板、多指触控板手势、键帽动态显示、修饰键机械落锁、双向零弹窗剪贴板与防误触退出的完整规格详见 `docs/interaction-spec.md`。
 
 ## App Store 合规红线
 

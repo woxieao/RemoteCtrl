@@ -2,10 +2,8 @@ import Foundation
 
 /// Template-method base class defining the unified 5-row (65%) physical laptop keyboard
 /// (spacious full-height keycaps, Inverted-T arrows, full Fn layer F1-F12 / `~ / Home / End / PgUp / PgDn / Ins)
-/// and the native iOS keyboard `inputAccessoryView` modifier & shortcut strip.
+/// and the 4-row compact phone layout.
 open class BaseKeyboardLayout: @unchecked Sendable {
-    private static let functionKeyOrder: [LogicalKey] = [.f1, .f2, .f3, .f4, .f5, .f6, .f7, .f8, .f9, .f10, .f11, .f12]
-
     public init() {}
 
     open var osKind: RemoteKeyboardOS { .windows }
@@ -286,44 +284,7 @@ open class BaseKeyboardLayout: @unchecked Sendable {
         )
     }
 
-    // MARK: - Native iOS System Keyboard Accessory Bar Items
-
-    open func makeModifierKeys() -> [KeyCap] {
-        [
-            .special(label: "Esc", key: .escape),
-            .special(label: "Tab", symbolName: "arrow.right.to.line", key: .tab),
-            .modifier(label: "Ctrl", key: .leftControl),
-            .modifier(label: "Win", symbolName: "square.grid.2x2.fill", key: .leftSuper),
-            .modifier(label: "Alt", key: .leftAlt),
-            .modifier(label: "Shift", symbolName: "shift", key: .leftShift),
-            .special(label: "Del", symbolName: "delete.right", key: .delete),
-            KeyCap(id: "fn-toggle", label: "Fn", role: .fnToggle)
-        ]
-    }
-
-    open func makeNavigationKeys() -> [KeyCap] {
-        [
-            .special(label: "←", symbolName: "chevron.left", key: .left, role: .navigation),
-            .special(label: "↑", symbolName: "chevron.up", key: .up, role: .navigation),
-            .special(label: "↓", symbolName: "chevron.down", key: .down, role: .navigation),
-            .special(label: "→", symbolName: "chevron.right", key: .right, role: .navigation)
-        ]
-    }
-
-    open func makeFunctionKeys() -> [KeyCap] {
-        var keys: [KeyCap] = [KeyCap(id: "fn-back", label: "返回", role: .fnToggle)]
-        keys.append(contentsOf: Self.functionKeyOrder.enumerated().map { index, key in
-            KeyCap.special(label: "F\(index + 1)", key: key)
-        })
-        keys.append(contentsOf: [
-            .special(label: "Home", key: .home, role: .navigation),
-            .special(label: "End", key: .end, role: .navigation),
-            .special(label: "PgUp", key: .pageUp, role: .navigation),
-            .special(label: "PgDn", key: .pageDown, role: .navigation),
-            .special(label: "Ins", key: .insert)
-        ])
-        return keys
-    }
+    // MARK: - Top Bar Quick Actions
 
     open func makeQuickActions() -> [KeyboardQuickAction] {
         [
@@ -358,18 +319,6 @@ final class MacOSKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
         ])
     }
 
-    override func makeModifierKeys() -> [KeyCap] {
-        [
-            .special(label: "esc", key: .escape),
-            .special(label: "⇥", symbolName: "arrow.right.to.line", key: .tab),
-            .modifier(label: "⌘", symbolName: "command", key: .leftCommand),
-            .modifier(label: "⌥", symbolName: "option", key: .leftAlt),
-            .modifier(label: "⌃", symbolName: "control", key: .leftControl),
-            .modifier(label: "⇧", symbolName: "shift", key: .leftShift),
-            KeyCap(id: "fn-toggle", label: "fn", role: .fnToggle)
-        ]
-    }
-
     override func makeQuickActions() -> [KeyboardQuickAction] {
         [
             KeyboardQuickAction(title: "拷贝", symbolName: "doc.on.doc", shortcut: .copy),
@@ -396,34 +345,10 @@ final class LinuxKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
             makeRightArrowKey()
         ])
     }
-
-    override func makeModifierKeys() -> [KeyCap] {
-        [
-            .special(label: "Esc", key: .escape),
-            .special(label: "Tab", symbolName: "arrow.right.to.line", key: .tab),
-            .modifier(label: "Ctrl", key: .leftControl),
-            .modifier(label: "Super", symbolName: "command.square", key: .leftSuper),
-            .modifier(label: "Alt", key: .leftAlt),
-            .modifier(label: "Shift", symbolName: "shift", key: .leftShift),
-            .special(label: "Del", symbolName: "delete.right", key: .delete),
-            KeyCap(id: "fn-toggle", label: "Fn", role: .fnToggle)
-        ]
-    }
 }
 
 final class TerminalKeyboardLayout: BaseKeyboardLayout, @unchecked Sendable {
     override var osKind: RemoteKeyboardOS { .terminal }
-
-    override func makeModifierKeys() -> [KeyCap] {
-        [
-            .special(label: "Esc", key: .escape),
-            .special(label: "Tab", symbolName: "arrow.right.to.line", key: .tab),
-            .modifier(label: "Ctrl", key: .leftControl),
-            .modifier(label: "Alt", key: .leftAlt),
-            .symbol("|"), .symbol("~"), .symbol("/"), .symbol("-"), .symbol("_"), .symbol("\\"),
-            KeyCap(id: "fn-toggle", label: "Fn", role: .fnToggle)
-        ]
-    }
 
     override func makeQuickActions() -> [KeyboardQuickAction] {
         [

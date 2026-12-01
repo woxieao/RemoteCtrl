@@ -84,33 +84,9 @@ public struct AppSettingsSheet: View {
                             HapticFeedback.modeSwitch()
                         } label: {
                             HStack(spacing: 12) {
-                                // Mini laptop deck color swatch preview
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                        .fill(preset.deckBackground.swiftUIColor)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                .strokeBorder(Color.secondary.opacity(0.32), lineWidth: 0.8)
-                                        )
-                                    VStack(spacing: 3) {
-                                        HStack(spacing: 2.5) {
-                                            RoundedRectangle(cornerRadius: 2).fill(preset.charKeyFill.swiftUIColor).frame(width: 11, height: 8)
-                                            RoundedRectangle(cornerRadius: 2).fill(preset.charKeyFill.swiftUIColor).frame(width: 11, height: 8)
-                                            RoundedRectangle(cornerRadius: 2).fill(preset.specialKeyFill.swiftUIColor).frame(width: 11, height: 8)
-                                        }
-                                        HStack(spacing: 2.5) {
-                                            RoundedRectangle(cornerRadius: 2).fill(preset.mouseKeyIdleTop.swiftUIColor).frame(width: 17, height: 6)
-                                            RoundedRectangle(cornerRadius: 2).fill(preset.mouseKeyIdleTop.swiftUIColor).frame(width: 17, height: 6)
-                                        }
-                                    }
-                                    if preset.showsTrackPointNub {
-                                        Circle()
-                                            .fill(Color(red: 0.89, green: 0.14, blue: 0.10))
-                                            .frame(width: 5, height: 5)
-                                            .offset(y: -3)
-                                    }
-                                }
-                                .frame(width: 48, height: 32)
+                                // Distinct miniature hardware deck preview
+                                deckThemePreviewBadge(preset: preset)
+                                    .frame(width: 58, height: 40)
 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(themeID.displayName)
@@ -185,6 +161,135 @@ public struct AppSettingsSheet: View {
             }
             .sheet(isPresented: $showLogViewer) {
                 SessionLogViewerSheet()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func deckThemePreviewBadge(preset: DeckTheme) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(preset.deckBackground.swiftUIColor)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.35), lineWidth: 0.8)
+                )
+
+            VStack(spacing: 2.5) {
+                // Iconic top bezel strip per machine
+                switch preset.chassisOrnament {
+                case .suborFamicom:
+                    HStack(spacing: 2) {
+                        Capsule().fill(Color(red: 1.0, green: 0.88, blue: 0.45)).frame(width: 18, height: 2.5)
+                        Spacer()
+                        Circle().fill(Color.red).frame(width: 3.5, height: 3.5)
+                    }
+                    .padding(.horizontal, 4)
+                    .frame(height: 6)
+                    .background(Color(red: 0.64, green: 0.11, blue: 0.13), in: RoundedRectangle(cornerRadius: 2))
+                    .padding(.horizontal, 3)
+
+                case .ibmModelM:
+                    HStack(spacing: 2) {
+                        Rectangle().fill(Color(red: 0.06, green: 0.34, blue: 0.70)).frame(width: 9, height: 3)
+                        Spacer()
+                        HStack(spacing: 1.5) {
+                            Circle().fill(Color.green).frame(width: 2.5, height: 2.5)
+                            Circle().fill(Color.green.opacity(0.35)).frame(width: 2.5, height: 2.5)
+                            Circle().fill(Color.green.opacity(0.35)).frame(width: 2.5, height: 2.5)
+                        }
+                        .padding(.horizontal, 2.5)
+                        .padding(.vertical, 1)
+                        .background(Color.black.opacity(0.75), in: RoundedRectangle(cornerRadius: 1.5))
+                    }
+                    .padding(.horizontal, 4)
+
+                case .macintosh1984:
+                    HStack(spacing: 3) {
+                        VStack(spacing: 0) {
+                            Color.green
+                            Color.yellow
+                            Color.orange
+                            Color.red
+                            Color.purple
+                            Color.blue
+                        }
+                        .frame(width: 5, height: 6)
+                        .clipShape(RoundedRectangle(cornerRadius: 1))
+                        Rectangle().fill(Color.black.opacity(0.20)).frame(height: 1)
+                    }
+                    .padding(.horizontal, 4)
+
+                case .thinkPadBezel:
+                    HStack(spacing: 2) {
+                        Circle().fill(Color.green).frame(width: 2.5, height: 2.5)
+                        Rectangle().fill(Color(red: 0.88, green: 0.13, blue: 0.10).opacity(0.75)).frame(height: 1)
+                        Circle().fill(Color.red).frame(width: 3, height: 3)
+                    }
+                    .padding(.horizontal, 4)
+
+                case .macBookAluminum:
+                    HStack(spacing: 1.5) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Circle().fill(Color.black.opacity(0.45)).frame(width: 1.4, height: 1.4)
+                        }
+                        Spacer()
+                        ForEach(0..<3, id: \.self) { _ in
+                            Circle().fill(Color.black.opacity(0.45)).frame(width: 1.4, height: 1.4)
+                        }
+                    }
+                    .padding(.horizontal, 5)
+
+                case .cncAnodized:
+                    Capsule().fill(Color.cyan.opacity(0.45)).frame(width: 20, height: 1.5)
+                }
+
+                // Miniature recessed keywell + keycaps
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1.8)
+                        .fill(preset.charKeyFill.swiftUIColor)
+                        .frame(width: 11, height: 9)
+                    RoundedRectangle(cornerRadius: 1.8)
+                        .fill(preset.charKeyFill.swiftUIColor)
+                        .frame(width: 11, height: 9)
+                    RoundedRectangle(cornerRadius: 1.8)
+                        .fill((preset.accentKeyFill ?? preset.specialKeyFill).swiftUIColor)
+                        .frame(width: 16, height: 9)
+                }
+                .padding(.horizontal, 3)
+                .padding(.vertical, 2)
+                .background(preset.keywellFill.swiftUIColor, in: RoundedRectangle(cornerRadius: 3))
+
+                // Miniature hardware mouse bar
+                HStack(spacing: 2) {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(preset.mouseKeyIdleTop.swiftUIColor)
+                        .overlay(alignment: .top) {
+                            if preset.mouseBarStyle == .thinkPadTriBar {
+                                Rectangle().fill(Color.red).frame(height: 1.5)
+                            }
+                        }
+                        .frame(width: 16, height: 6)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(preset.mouseBarStyle == .thinkPadTriBar ? Color.blue : preset.mouseBarBase.swiftUIColor)
+                        .frame(width: 7, height: 6)
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(preset.mouseKeyIdleTop.swiftUIColor)
+                        .overlay(alignment: .top) {
+                            if preset.mouseBarStyle == .thinkPadTriBar {
+                                Rectangle().fill(Color.red).frame(height: 1.5)
+                            }
+                        }
+                        .frame(width: 16, height: 6)
+                }
+            }
+
+            if preset.showsTrackPointNub {
+                Circle()
+                    .fill(Color(red: 0.92, green: 0.13, blue: 0.10))
+                    .frame(width: 6.5, height: 6.5)
+                    .overlay(Circle().stroke(Color.black.opacity(0.75), lineWidth: 0.9))
+                    .offset(x: -7, y: 1)
             }
         }
     }

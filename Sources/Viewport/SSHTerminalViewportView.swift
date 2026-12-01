@@ -42,7 +42,7 @@ public final class SSHTerminalCoordinator {
 }
 
 /// Subclass of `SwiftTerm.TerminalView` that declines first-responder status so keyboard input
-/// stays routed exclusively through DuoRDP's lower deck and `NativeKeyboardHost`.
+/// stays routed exclusively through Decktop's lower hardware deck.
 private final class NonFirstResponderTerminalView: TerminalView {
     init(initialFont: UIFont) {
         super.init(frame: .zero, font: initialFont)

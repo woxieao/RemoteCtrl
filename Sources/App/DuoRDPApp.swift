@@ -83,6 +83,7 @@ private struct GameGradeSessionPresenter: UIViewControllerRepresentable {
                     credentials: hostStore.credentials(for: host),
                     onClose: {
                         activeHost = nil
+                        coordinator.dismissPresented(animated: true)
                     }
                 )
                 let hosting = SessionHostingController(rootView: sessionView)
@@ -106,10 +107,8 @@ private struct GameGradeSessionPresenter: UIViewControllerRepresentable {
             } else {
                 presentBlock()
             }
-        } else if let existing = coordinator.presentedController {
-            coordinator.presentedController = nil
-            coordinator.presentedHostID = nil
-            existing.dismiss(animated: true)
+        } else {
+            coordinator.dismissPresented(animated: true)
         }
     }
 
@@ -117,6 +116,29 @@ private struct GameGradeSessionPresenter: UIViewControllerRepresentable {
     final class Coordinator {
         var presentedHostID: UUID?
         weak var presentedController: SessionHostingController?
+
+        func dismissPresented(animated: Bool) {
+            let controller = presentedController
+            presentedController = nil
+            presentedHostID = nil
+
+            guard let controller else { return }
+
+            let performDismiss: @MainActor @Sendable () -> Void = {
+                guard let presenter = controller.presentingViewController else { return }
+                presenter.dismiss(animated: animated)
+            }
+
+            if controller.isBeingPresented, let transition = controller.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in
+                    Task { @MainActor in
+                        performDismiss()
+                    }
+                }
+            } else {
+                performDismiss()
+            }
+        }
     }
 }
 

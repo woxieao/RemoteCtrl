@@ -55,7 +55,7 @@ public final class RemoteSessionController {
         self.credentials = credentials
         self.activeEngine = RemoteEngineFactory.makeEngine(for: profile.protocolKind)
         self.keyboard = KeyboardController(os: profile.effectiveKeyboardOS)
-        self.deck = InputDeckController(initialMode: .unifiedDeck)
+        self.deck = InputDeckController()
         self.reconnectPolicy = ReconnectPolicy(endpoints: profile.candidateEndpoints)
 
         wireSubcontrollers()
@@ -97,16 +97,8 @@ public final class RemoteSessionController {
         frameCoordinator.renderedFPS
     }
 
-    public var deckMode: InputDeckMode {
-        deck.mode
-    }
-
     public var isTrackpadLocked: Bool {
         deck.isTrackpadLocked
-    }
-
-    public var isSystemKeyboardActive: Bool {
-        deck.isSystemKeyboardActive
     }
 
     public var pointerMode: PointerInputMode {
@@ -129,6 +121,10 @@ public final class RemoteSessionController {
         keyboard.isWindowSwitcherActive
     }
 
+    public var isCapsLockOn: Bool {
+        keyboard.capsLockIndicator
+    }
+
     public var quickActions: [KeyboardQuickAction] {
         keyboard.layout.makeQuickActions()
     }
@@ -136,21 +132,17 @@ public final class RemoteSessionController {
     // MARK: - View Intent API
 
     public func expandDeck() {
-        deck.showUnifiedDeck(lockTrackpad: false)
+        deck.setTrackpadLocked(false)
         applyPostureMutation {
             posture.toggleConsoleDrawer()
         }
     }
 
     public func collapseDeck() {
-        deck.showUnifiedDeck(lockTrackpad: false)
+        deck.setTrackpadLocked(false)
         applyPostureMutation {
             posture.setConsoleDrawerExpanded(false)
         }
-    }
-
-    public func showKeyboardDeck() {
-        deck.showUnifiedDeck(lockTrackpad: false)
     }
 
     public func setConsoleDrawerExpanded(_ expanded: Bool) {
@@ -161,14 +153,6 @@ public final class RemoteSessionController {
 
     public func toggleTrackpad() {
         deck.toggleTrackpadLock()
-    }
-
-    public func toggleSystemKeyboard() {
-        deck.toggleSystemKeyboard()
-    }
-
-    public func handleSystemKeyboardDismissed() {
-        deck.handleSystemKeyboardDismissed()
     }
 
     public func setPointerMode(_ mode: PointerInputMode) {

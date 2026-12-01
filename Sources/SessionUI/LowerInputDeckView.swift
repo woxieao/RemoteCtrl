@@ -23,88 +23,69 @@ public struct LowerInputDeckView: View {
             let totalH = proxy.size.height
             let isSpacious = totalH >= 375
             let topBarHeight: CGFloat = isSpacious ? 44 : 38
+            let bezelHeaderHeight: CGFloat = isSpacious ? 21 : 18
             let mouseBarHeight: CGFloat = isSpacious ? 46 : 38
             let bottomClearance: CGFloat = max(isSpacious ? 14 : 10, min(proxy.safeAreaInsets.bottom, 18))
 
-            let chromeHeight = topBarHeight + (session.isGraphical ? mouseBarHeight + bottomClearance + 10 : bottomClearance)
-            let freeSurfaceH = max(160, totalH - chromeHeight)
-            let goldenKeyboardH = min(256, freeSurfaceH)
+            let chromeHeight = topBarHeight + bezelHeaderHeight + (session.isGraphical ? mouseBarHeight + bottomClearance + 10 : bottomClearance)
+            let freeSurfaceH = max(150, totalH - chromeHeight)
+            let goldenKeyboardH = min(252, freeSurfaceH)
+
+            let theme = themeStore.current
 
             VStack(spacing: 0) {
                 unifiedTopBar(spacious: isSpacious)
                     .padding(.horizontal, isSpacious ? 10 : 8)
                     .frame(height: topBarHeight)
 
-                switch session.deckMode {
-                case .unifiedDeck:
-                    if isSpacious && !session.isTrackpadLocked {
-                        Spacer(minLength: 6)
-                    }
+                DeckHardwareBezelHeader(theme: theme, capsLockOn: session.isCapsLockOn)
+                    .padding(.bottom, isSpacious ? 3 : 2)
 
-                    let theme = themeStore.current
-                    VStack(spacing: isSpacious ? 8 : 5) {
-                        UnifiedLaptopDeckSurface(
-                            keyboard: bridges.keyboard,
+                if isSpacious && !session.isTrackpadLocked {
+                    Spacer(minLength: 4)
+                }
+
+                VStack(spacing: isSpacious ? 8 : 5) {
+                    UnifiedLaptopDeckSurface(
+                        keyboard: bridges.keyboard,
+                        pointer: bridges.pointer,
+                        camera: bridges.camera,
+                        enableTrackpadMorph: session.isGraphical,
+                        isTrackpadLocked: session.isTrackpadLocked,
+                        theme: theme
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(
+                        height: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : nil
+                    )
+                    .frame(
+                        maxHeight: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : .infinity
+                    )
+
+                    if session.isGraphical {
+                        HardwareMouseButtonBar(
                             pointer: bridges.pointer,
-                            camera: bridges.camera,
-                            enableTrackpadMorph: session.isGraphical,
-                            isTrackpadLocked: session.isTrackpadLocked,
+                            isTrackpadMode: session.isTrackpadLocked,
+                            compact: !isSpacious,
                             theme: theme
-                        )
-                        .frame(maxWidth: .infinity)
-                        .frame(
-                            height: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : nil
-                        )
-                        .frame(
-                            maxHeight: (isSpacious && !session.isTrackpadLocked) ? goldenKeyboardH : .infinity
-                        )
-
-                        if session.isGraphical {
-                            HardwareMouseButtonBar(
-                                pointer: bridges.pointer,
-                                isTrackpadMode: session.isTrackpadLocked,
-                                compact: !isSpacious,
-                                theme: theme
-                            ) {
-                                session.toggleTrackpad()
-                            }
-                            .frame(height: mouseBarHeight)
-                            .clipShape(RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous)
-                                    .strokeBorder(theme.topBarDivider.swiftUIColor, lineWidth: 1)
-                            )
-                            .padding(.horizontal, 4)
-                            .padding(.bottom, bottomClearance)
+                        ) {
+                            session.toggleTrackpad()
                         }
+                        .frame(height: mouseBarHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: isSpacious ? 13 : 10, style: .continuous)
+                                .strokeBorder(theme.topBarDivider.swiftUIColor, lineWidth: 1)
+                        )
+                        .padding(.horizontal, 4)
+                        .padding(.bottom, bottomClearance)
                     }
-
-                case .systemKeyboard:
-                    VStack {
-                        Spacer(minLength: 8)
-                        Button {
-                            session.showKeyboardDeck()
-                        } label: {
-                            Label(
-                                L10n.t(zh: "切回物理键盘", en: "Back to Keyboard", ja: "キーボードへ戻る", ko: "키보드로 돌아가기"),
-                                systemImage: "keyboard"
-                            )
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Color.white.opacity(0.10), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(themeStore.current.deckBackground.swiftUIColor)
+            .background(DeckChassisBackdrop(theme: theme))
             .overlay(alignment: .top) {
-                if showFirstConnectOnboarding && session.isGraphical && session.deckMode == .unifiedDeck {
+                if showFirstConnectOnboarding && session.isGraphical {
                     DeckOnboardingOverlay {
                         withAnimation(.easeOut(duration: 0.2)) {
                             showFirstConnectOnboarding = false
@@ -253,17 +234,6 @@ public struct LowerInputDeckView: View {
                     ) {
                         session.toggleDragLock()
                     }
-                }
-
-                topMicroButton(
-                    symbol: "globe",
-                    active: session.deckMode == .systemKeyboard,
-                    label: L10n.t(zh: "系统输入法", en: "System Keyboard"),
-                    width: btnW,
-                    height: btnH,
-                    iconSize: iconSize
-                ) {
-                    session.toggleSystemKeyboard()
                 }
 
                 if allowCollapse {

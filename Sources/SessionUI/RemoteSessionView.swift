@@ -13,6 +13,7 @@ public struct RemoteSessionView: View {
 
     @State private var session: RemoteSessionController
     @State private var showInputGuide: Bool = false
+    @State private var isClosing: Bool = false
     public let onClose: () -> Void
 
     public init(profile: HostProfile, credentials: ConnectionCredentials, onClose: @escaping () -> Void) {
@@ -24,17 +25,6 @@ public struct RemoteSessionView: View {
         let bridges = session.bridges
 
         ZStack {
-            NativeKeyboardHost(
-                isActive: session.isSystemKeyboardActive,
-                keyboard: bridges.keyboard,
-                onDismissedBySystem: {
-                    session.handleSystemKeyboardDismissed()
-                }
-            )
-            .frame(width: 1, height: 1)
-            .opacity(0.01)
-            .allowsHitTesting(false)
-
             GeometryReader { outerProxy in
                 let divisions = extractDivisionRegions(from: outerProxy)
                 let layout = session.layoutProfile
@@ -275,7 +265,7 @@ public struct RemoteSessionView: View {
                         .buttonStyle(.plain)
                     }
 
-                    HStack(spacing: 20) {
+                    HStack(spacing: 8) {
                         Button {
                             session.showDebugHUD.toggle()
                         } label: {
@@ -284,6 +274,9 @@ public struct RemoteSessionView: View {
                                  : L10n.t(zh: "查看日志", en: "View Logs", ja: "ログを見る", ko: "로그 보기"))
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(.white.opacity(0.68))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
 
@@ -295,6 +288,9 @@ public struct RemoteSessionView: View {
                             Text(L10n.t(zh: "退出会话", en: "Close Session", ja: "セッション終了", ko: "세션 종료"))
                                 .font(.footnote.weight(.medium))
                                 .foregroundStyle(Color.red.opacity(0.88))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
@@ -351,17 +347,9 @@ public struct RemoteSessionView: View {
                 session.expandDeck()
             }
 
-            pillButton(
-                symbol: "globe",
-                active: session.isSystemKeyboardActive,
-                label: L10n.t(zh: "系统输入法", en: "System Keyboard")
-            ) {
-                session.toggleSystemKeyboard()
-            }
-
             SessionMoreMenu(
                 session: session,
-                includesDeckAppearance: false,
+                includesDeckAppearance: true,
                 showInputGuide: $showInputGuide,
                 onDisconnect: closeSession
             ) {
@@ -391,6 +379,8 @@ public struct RemoteSessionView: View {
     }
 
     private func closeSession() {
+        guard !isClosing else { return }
+        isClosing = true
         session.disconnect()
         onClose()
     }
